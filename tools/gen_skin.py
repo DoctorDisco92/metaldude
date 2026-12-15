@@ -309,7 +309,7 @@ def build(outdir):
     for key, txt in (('amp', 'AMP'), ('cab', 'CAB'), ('hiz', 'HI-Z'), ('gate', 'GATE'), ('boost', 'BOOST'), ('comp', 'COMP'),
                      ('oct', 'OCTAVER'), ('rad', 'RAD'), ('dly', 'DELAY'), ('rev', 'REVERB'), ('tuner', 'TUNER')):
         for on in (False, True):
-            save(stamped(txt, (220, 64), fs=36 if len(txt) > 5 else 40, spacing=6, on=on), outdir, f'tog_{key}_{"on" if on else "off"}.png')
+            save(stamped(txt, (220, 64), fs=30 if len(txt) > 5 else (34 if len(txt) == 5 else 40), spacing=6, on=on), outdir, f'tog_{key}_{"on" if on else "off"}.png')
     for on in (False, True):
         save(stamped('TIGHT' if on else 'EP', (220, 64), fs=40, spacing=7, on=on), outdir, f'voice_{"on" if on else "off"}.png')
     for key, txt in (('poly', 'POLY'), ('classic', 'CLASSIC'), ('drive', 'DRIVE')):

@@ -90,7 +90,7 @@ def build():
     # ---- PRE-FX (in signal order: compressor > octaver > boost)
     boct = [bg(), header('hdr', 'PRE-FX  /  COMPRESSOR > OCTAVER > BOOST  (BEFORE THE AMP)'),
             toggle('comp', 'comp', P['COMPON'], 0, 0), knob('comp amt', P['COMP'], 1, 0),
-            toggle('oct', 'oct', P['OCT'], 0, 1), knob('oct dry', P['ODIR'], 1, 1), knob('oct down', P['OCT1'], 2, 1), knob('oct up', P['OCTUP'], 3, 1)]
+            toggle('oct', 'oct', P['OCT'], 0, 1), knob('dry', P['ODIR'], 1, 1), knob('down', P['OCT1'], 2, 1), knob('up', P['OCTUP'], 3, 1)]
     for i, (n, x) in enumerate((('poly', 52), ('classic', 372), ('drive', 692))):
         boct.append(button(f"mode {n}", f"mode_{n}", (x, 372, 280, 64), P['OMODE'], i, 3))
     boct += [toggle('boost', 'boost', P['BOOST'], 0, 3), knob('boost gain', P['BGAIN'], 1, 3),
