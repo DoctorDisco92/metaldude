@@ -26,13 +26,22 @@ def main():
             "description": "MetalGuy: Rockman X100 style insert processor. Chain: Hi-Z > gate > compressor > octaver > boost > amp (REKT/ALT/SLO/CLEAN) > cab > RAD chorus > Halo delay > WET reverb, plus a strobe tuner.",
             "author": "Doctor Disco", "url": "https://github.com/DoctorDisco92/metalguy", "license": "MIT"}
     json.dump(meta, open(os.path.join(top, 'plugin.json'), 'w'), indent=2)
+    open(os.path.join(top, 'version.xml'), 'w').write(
+        "<?xml version='1.0' encoding='utf-8'?>\n<plugincontent version=\"1.0\">\n"
+        "\t<identifier>doctordisco.vst.metalguy</identifier>\n\t<version>%s.0</version>\n</plugincontent>\n" % VER)
     out = os.path.join(ROOT, 'release'); os.makedirs(out, exist_ok=True)
     zp = os.path.join(out, f'MetalGuy-{VER}.zip')
     with zipfile.ZipFile(zp, 'w', zipfile.ZIP_DEFLATED) as z:
         for d, _, fs in os.walk(stage):
             for f in sorted(fs):
                 full = os.path.join(d, f); z.write(full, os.path.relpath(full, stage))
-    shutil.rmtree(stage); print('wrote', zp, os.path.getsize(zp), 'bytes')
+    # open-mpc 'SDK zip': exactly one '<Maker> - VST - <Name>' folder at the top level
+    sz = os.path.join(out, f'MetalGuy-{VER}-mpc-sdk.zip')
+    with zipfile.ZipFile(sz, 'w', zipfile.ZIP_DEFLATED) as z:
+        for d, _, fs in os.walk(top):
+            for f in sorted(fs):
+                full = os.path.join(d, f); z.write(full, os.path.join(NAME, os.path.relpath(full, top)))
+    shutil.rmtree(stage); print('wrote', zp, sz)
 
 
 main()

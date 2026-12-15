@@ -25,7 +25,7 @@ Every effect has its own on/off button.
 
 ## Install
 
-1. Download `release/MetalGuy-1.0.0.zip` and unzip it.
+1. Download `release/MetalGuy-1.0.0.zip` (or `MetalGuy-1.0.0-mpc-sdk.zip`, the single-folder format open-mpc uses) and unzip it.
 2. Copy the `VST2 Plugins/Doctor Disco - VST - MetalGuy` folder into the `VST2 Plugins` folder on your MPC's storage, following the same layout as your other external plugins.
 3. Restart the MPC and add **MetalGuy** as an insert.
 
