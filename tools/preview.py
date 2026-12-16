@@ -28,16 +28,16 @@ for tab in t['tabs']:
             sel = (nm in ('tone rekt', 'mode poly', 'voice') or nm.startswith('top ') or nm.startswith('foot ') or
                    nm in ('amp', 'cab', 'hiz', 'gate', 'comp', 'oct', 'boost', 'rad', 'delay', 'reverb'))
             put(dd['onImage'] if sel else dd['offImage'])
-        elif ty == 'knobWithFocus':
-            cx, cy = x + 60, y + 54; d.ellipse((cx - 38, cy - 38, cx + 38, cy + 38), fill='#2a2724', outline='#8a8078', width=3)
+        elif ty in ('knobWithFocus', 'knobCompact'):
+            cx, cy = x + 48, y + 54; d.ellipse((cx - 38, cy - 38, cx + 38, cy + 38), fill='#2a2724', outline='#8a8078', width=3)
             d.line((cx, cy, cx + 20, cy - 26), fill='#ff4a3a', width=5)
-            d.text((x + 120, y + 28), cdta['name'].upper(), font=font(26), fill='#cfc7bd')
-            d.rectangle((x + 120, y + 70, x + 250, y + 78), outline='#8a8078'); d.rectangle((x + 120, y + 70, x + 190, y + 78), fill='#ff4a3a')
+            d.text((x + 93, y + 38), cdta['name'].upper(), font=font(18), fill='#cfc7bd')
+            pass
         elif ty == 'Label' and dd.get('type') == 'Text':
             d.text((x, y + 4), dd['text'], font=font(20), fill='#8a8078')
         elif ty == 'Label':
             d.text((x + w // 2, y + h // 2), '--' if cdta['name'] == 'note' else '0 ct', font=font(90 if cdta['name'] == 'note' else 40), fill='#efe9e1', anchor='mm')
         elif ty == 'Plotter':
-            for k in range(0, 880, 40): d.rectangle((x + k, y, x + k + 20, y + h), fill='#0d3b24')
+            for k in range(0, w, 40): d.rectangle((x + k, y, x + k + 20, y + h), fill='#0d3b24')
     im.convert('RGB').save(os.path.join(out, f"ui_{tab['tabName'].lower().replace('-', '_')}.png"))
 print('ok')

@@ -114,14 +114,39 @@ c2, _ = run(loud_soft, dict(cb, COMPON=0.0, COMP=1.0)); check('compressor off: k
 c3, _ = run(loud_soft, dict(cb, COMPON=1.0, COMP=0.2)); r3 = rms_db(c3[int(.5*SR):SR]) - rms_db(c3[int(1.5*SR):])
 check('compressor: more Comp = more squash', r1 < r3 < r0, f'{r0:.1f} / {r3:.1f} / {r1:.1f} dB')
 
-# ---------------------------------------------------------------- boost
-lowx = tone(220, 1.5, amp=0.01, harm=(1, .3))
-b0, _ = run(lowx, dict(TONE=1.0, GATE=0, HIZ=0, BOOST=0.0)); b1, _ = run(lowx, dict(TONE=1.0, GATE=0, HIZ=0, BOOST=1.0, BGAIN=1.0, BVOICE=0.0))
-g = rms_db(b1[SR // 2:]) - rms_db(b0[SR // 2:]); check('boost EP: +20 dB setting adds clean gain', 15 < g < 24, f'{g:+.1f} dB')
-bt, _ = run(np.concatenate([tone(90, 1.0, .01, harm=(1,)), tone(800, 1.0, .01, harm=(1,))]), dict(TONE=1.0, GATE=0, HIZ=0, BOOST=1.0, BGAIN=0.5, BVOICE=1.0))
-be, _ = run(np.concatenate([tone(90, 1.0, .01, harm=(1,)), tone(800, 1.0, .01, harm=(1,))]), dict(TONE=1.0, GATE=0, HIZ=0, BOOST=1.0, BGAIN=0.5, BVOICE=0.0))
-tl = rms_db(bt[SR // 2:SR]) - rms_db(bt[SR + SR // 2:]); el = rms_db(be[SR // 2:SR]) - rms_db(be[SR + SR // 2:])
-check('boost TIGHT: tighter bass than EP voicing', tl < el - 3, f'bass-vs-mid {tl:.1f} dB vs EP {el:.1f} dB')
+# ---------------------------------------------------------------- Precision Drive boost
+pb = dict(TONE=1.0, GATE=0, HIZ=0, AMP=0.0, CAB=0.0, OCT=0.0, BOOST=1.0, BGATE=0.0)
+def harm_db(y):
+    f, s_ = spec(y[SR // 2:SR // 2 + 65536], n=65536); fu_ = s_[(f > 190) & (f < 202)].max()
+    return 20 * np.log10(np.sqrt((s_[(f > 300) & (f < 8000)] ** 2).sum()) / fu_)
+sx = tone(196, 2.0, amp=0.03, harm=(1,))
+lowx = tone(900, 1.5, amp=0.01, harm=(1,))
+b0, _ = run(lowx, dict(pb, BDRIVE=0.0, BGAIN=0.0)); b1, _ = run(lowx, dict(pb, BDRIVE=0.0, BGAIN=1.0))
+g = rms_db(b1[SR // 2:]) - rms_db(b0[SR // 2:]); check('PD: Volume gives 20 dB of range', 18 < g < 22, f'{g:+.1f} dB')
+p0, _ = run(sx, dict(pb, BDRIVE=0.0)); p1, _ = run(sx, dict(pb, BDRIVE=1.0))
+check('PD: clean at Drive 0, overdriven at Drive 100', harm_db(p0) < -60 and harm_db(p1) > -50, f'{harm_db(p0):.0f} / {harm_db(p1):.0f} dB harmonics')
+def tilt(att):
+    lo, _ = run(tone(90, 1.0, .01, harm=(1,)), dict(pb, BVOICE=att)); hi_, _ = run(tone(900, 1.0, .01, harm=(1,)), dict(pb, BVOICE=att))
+    return rms_db(lo[SR // 2:]) - rms_db(hi_[SR // 2:])
+check('PD: Attack tightens the low end', tilt(1.0) < tilt(0.0) - 10, f'{tilt(0.0):.1f} -> {tilt(1.0):.1f} dB')
+def brt(k):
+    y_, _ = run(tone(7000, 1.0, .01, harm=(1,)), dict(pb, BBRIGHT=k)); return rms_db(y_[SR // 2:])
+check('PD: Bright opens the top end', brt(1.0) > brt(0.0) + 6, f'{brt(1.0)-brt(0.0):+.1f} dB at 7 kHz')
+hz_ = (np.random.default_rng(1).standard_normal(SR * 2) * 10 ** (-66 / 20)).astype(np.float32)
+q0, _ = run(hz_, dict(pb, BDRIVE=0.6, BGAIN=1.0)); q1, _ = run(hz_, dict(pb, BDRIVE=0.6, BGAIN=1.0, BGATE=0.55))
+check('PD: its own gate shuts off hiss', rms_db(q0[SR:]) - rms_db(q1[SR:]) > 35)
+
+# ---------------------------------------------------------------- Turbo RAT (octaver DRIVE)
+rt = dict(TONE=1.0, GATE=0, HIZ=0, AMP=0.0, CAB=0.0, BOOST=0.0, OCT=1.0, OCT1=0.0, OCTUP=0.0, ODIR=1.0, OMODE=1.0, RATGATE=0.0)
+r1, _ = run(sx, rt); r0, _ = run(sx, dict(rt, OMODE=0.0))
+check('RAT: DRIVE mode is heavily distorted, POLY is not', harm_db(r1) > -12 and harm_db(r0) < -60, f'{harm_db(r1):.0f} / {harm_db(r0):.0f} dB')
+def ratHF(k):
+    y_, _ = run(sx, dict(rt, RATFILT=k)); f, s_ = spec(y_[SR // 2:SR // 2 + 65536], n=65536); return 10 * np.log10((s_[f > 4000] ** 2).sum() / (s_ ** 2).sum())
+check('RAT: Filter darkens as it goes up', ratHF(1.0) < ratHF(0.0) - 10, f'{ratHF(0.0):.1f} -> {ratHF(1.0):.1f} dB')
+g0, _ = run(hz_, rt); g1, _ = run(hz_, dict(rt, RATGATE=0.6))
+check('RAT: its own gate shuts off hiss (main gate off)', rms_db(g0[SR:]) - rms_db(g1[SR:]) > 35)
+g2, _ = run(sx, dict(rt, RATGATE=0.5))
+check('RAT: gate stays open while playing', abs(rms_db(g2[SR:]) - rms_db(r1[SR:])) < 0.5)
 
 # ---------------------------------------------------------------- RAD chorus
 cx = tone(196, 2.0, 0.1, harm=(1, .4, .2))
@@ -150,9 +175,24 @@ check('delay off: no repeats', np.max(np.abs(off_[int(1000 + lag - 600):int(1000
 rngn = np.random.default_rng(1); nz = (rngn.standard_normal(SR * 4) * 0.004).astype(np.float32)
 def welch(par):
     l, _ = run(nz, dict(TONE=1.0, GATE=0, **par)); return signal.welch(l[SR:], SR, nperseg=4096)
-f_, pof = welch(dict(HIZ=0.0)); _, pon = welch(dict(HIZ=1.0, HIZAMT=0.6))
-k = np.argmin(abs(f_ - 3400)); k2 = np.argmin(abs(f_ - 300))
-check('Hi-Z comp: restores 3.4 kHz presence, leaves lows alone', 10 * np.log10(pon[k] / pof[k]) > 5 and abs(10 * np.log10(pon[k2] / pof[k2])) < 0.5)
+def welch_clean(par):
+    l, _ = run(nz, dict(TONE=1.0, GATE=0, AMP=0.0, BOOST=0.0, **par)); return signal.welch(l[SR:], SR, nperseg=4096)
+f_, pof = welch_clean(dict(HIZ=0.0)); _, pon = welch_clean(dict(HIZ=1.0, HIZAMT=0.6))
+dB_at = lambda hz: 10 * np.log10(pon[np.argmin(abs(f_ - hz))] / pof[np.argmin(abs(f_ - hz))])
+check('Hi-Z: adds instrument-level gain (~9 dB at default)', 8 < dB_at(250) < 11, f'{dB_at(250):+.1f} dB')
+check('Hi-Z: restores presence on top of that', dB_at(3400) - dB_at(250) > 5, f'{dB_at(3400)-dB_at(250):+.1f} dB at 3.4 kHz')
+
+# ---------------------------------------------------------------- amp gain
+tt = np.arange(SR * 2) / SR
+def amp_range(i):
+    o = [rms_db(run((a_ * np.sin(2 * np.pi * 440 * tt)).astype(np.float32), dict(TONE=i / 3, GATE=0, BOOST=0, DRIVE=0.5))[0][SR:]) for a_ in (0.01, 0.1)]
+    return o[1] - o[0]
+for i, nm in enumerate(('REKT', 'ALT', 'SLO')):
+    v_ = amp_range(i); check(f'{nm}: saturated at guitar levels (20 dB in -> <2 dB out)', v_ < 2, f'{v_:.1f} dB')
+y_, _ = run((0.063 * np.sin(2 * np.pi * 440 * tt)).astype(np.float32), dict(TONE=1.0, GATE=0, BOOST=0, DRIVE=0.5))
+f, s_ = spec(y_[SR // 2:SR // 2 + 65536], n=65536); fu_ = s_[(f > 430) & (f < 450)].max()
+thd_ = 100 * np.sqrt(sum(s_[(f > 440 * k - 15) & (f < 440 * k + 15)].max() ** 2 for k in range(2, 10))) / fu_
+check('CLEAN: stays clean (<2% THD)', thd_ < 2, f'{thd_:.2f}%')
 
 # ---------------------------------------------------------------- toggles / routing
 t_ = pluck(110, 1.0, seed=9)
@@ -187,7 +227,7 @@ off, _ = run(clk, dict(rb, REV=0.0)); check('reverb off: no tail', rms_db(off[SR
 chord = (pluck(82.41, 2.5, seed=1) + pluck(123.47, 2.5, seed=2) + pluck(164.81, 2.5, seed=3)) / 3 * 1.6
 lv = []
 for i in range(4):
-    l, _ = run(chord, dict(TONE=i / 3, GATE=0)); lv.append(rms_db(l[8000:100000]))
+    l, _ = run(chord, dict(TONE=i / 3, GATE=0, BOOST=0, DRIVE=0.5)); lv.append(rms_db(l[8000:100000]))
 check('four tones level matched within 1.5 dB', max(lv) - min(lv) < 1.5, ' / '.join(f'{v:.1f}' for v in lv))
 
 # ---------------------------------------------------------------- stability fuzz

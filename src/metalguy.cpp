@@ -227,25 +227,89 @@ struct Gate
 };
 
 // ===========================================================================
-// Boost: "EP" = warm, thick Echoplex-preamp style clean boost;
-//        "TIGHT" = mid-hump, bass-tightening pusher for high gain.
+// 4x oversampling (8th order Butterworth up and down) shared by the clippers.
+// High gain at 2x folds a lot of harmonics back down as fizz.
+// ===========================================================================
+struct OS4
+{
+    BQ up[4], dn[4];
+    void init(float sr)
+    {
+        const float q[4] = { 0.5098f, 0.6013f, 0.9000f, 2.5629f };
+        for (int i = 0; i < 4; ++i) { up[i].init(); dn[i].init(); up[i].c = bqLP(sr * 0.43f, q[i], sr * 4.f); dn[i].c = up[i].c; }
+    }
+    template <class F> inline float run(float x, F f)
+    {
+        float y = 0.f;
+        for (int k = 0; k < 4; ++k)
+        {
+            float u = k ? 0.f : x * 4.f;
+            for (int i = 0; i < 4; ++i) u = up[i].run(u);
+            float s = f(u);
+            for (int i = 0; i < 4; ++i) s = dn[i].run(s);
+            y = s;
+        }
+        return y;
+    }
+};
+
+// Noise gate for a single pedal: keyed from the pedal's input, applied to its
+// output, so the hiss its own gain adds is shut off too. Knob at minimum = off.
+struct PedalGate
+{
+    float env, gain, aA, aR, aOpen, aClose; int hold, holdMax; bool open;
+    void prepare(float sr)
+    {
+        env = 0.f; gain = 1.f; hold = 0; open = false;
+        aA = opCoef(0.15f, sr); aR = opCoef(18.f, sr); aOpen = opCoef(0.35f, sr); aClose = opCoef(70.f, sr);
+        holdMax = (int)(0.030f * sr);
+    }
+    inline float run(float key, float y, float knob)
+    {
+        const float thr = knob < 0.005f ? 0.f : dB2g(-80.f + 60.f * knob);
+        const float s = fabs_(key);
+        env += (s > env ? aA : aR) * (s - env);
+        if (env > thr) { open = true; hold = holdMax; }
+        else if (open) { if (hold > 0) --hold; else if (env < thr * 0.5f) open = false; }
+        const float target = (open || thr == 0.f) ? 1.f : 0.f;
+        gain += (target > gain ? aOpen : aClose) * (target - gain);
+        return y * gain;
+    }
+};
+
+// ===========================================================================
+// Boost: Horizon Devices Precision Drive style. Attack sweeps how much low end
+// is cut going in, Drive is a soft mid-focused overdrive (nearly clean at 0),
+// Bright sets the top end, Volume slams the amp, and it has its own gate.
 // ===========================================================================
 struct Boost
 {
-    BQ f1, f2, f3; Smooth gain, on; int voice;
-    void init(float sr) { f1.init(); f2.init(); f3.init(); gain.init(1.f, 15.f, sr); on.init(0.f, 12.f, sr); voice = -1; }
-    void setVoice(int v, float sr)
+    BQ hp, mid, br; OP lowcut; OS4 os; PedalGate ng; Smooth gain, on, drv, att;
+    float cAtt, cBr, sr, gateK;
+    void init(float sr_)
     {
-        voice = v;
-        if (v == 0) { f1.c = bqHP(35.f, 0.7f, sr); f2.c = bqLowShelf(260.f, 2.8f, sr); f3.c = bqHighShelf(5200.f, -2.5f, sr); }
-        else        { f1.c = bqHP(135.f, 0.75f, sr); f2.c = bqPeak(760.f, 0.9f, 6.0f, sr); f3.c = bqLP(5600.f, 0.7f, sr); }
+        sr = sr_; hp.init(); mid.init(); br.init(); hp.c = bqHP(40.f, 0.7f, sr);
+        lowcut.y = 0.f; os.init(sr); ng.prepare(sr); cAtt = cBr = -1.f; gateK = 0.f;
+        gain.init(1.f, 15.f, sr); on.init(0.f, 12.f, sr); drv.init(0.f, 15.f, sr); att.init(0.5f, 15.f, sr);
+    }
+    void set(float attack, float bright, float drive, float gate)
+    {
+        gateK = gate; drv.t = drive; att.t = attack;
+        if (attack != cAtt) { cAtt = attack; lowcut.set(90.f * exp2_(attack * 3.3f), sr); mid.c = bqPeak(800.f, 0.7f, 3.f + 3.f * attack, sr); }
+        if (bright != cBr) { cBr = bright; br.c = bqLP(2800.f * exp2_(bright * 2.2f), 0.7f, sr); }
     }
     inline float run(float x)
     {
         const float o = on.tick();
         if (o < 0.0005f && on.t < 0.5f) return x;
-        float y = f3.run(f2.run(f1.run(x))) * gain.tick();
-        y = ftanh(y * 0.6f) * 1.6667f;
+        float y = hp.run(x);
+        const float a = att.tick();
+        y -= lowcut.run(y) * (0.55f + 0.45f * a);
+        y = mid.run(y);
+        const float d = drv.tick(), g = 1.f + 40.f * d * d;
+        y = os.run(y, [g](float v) { return ftanh(v * g * 0.8f) * 1.25f; });
+        y = br.run(y) * gain.tick() / sqrt_(g);
+        y = ng.run(x, y, gateK);
         return x + (y - x) * o;
     }
 };
@@ -333,33 +397,67 @@ struct Comp
 };
 
 // ===========================================================================
+// Turbo RAT style distortion: op-amp stage with the RAT's two gain legs (so
+// highs get far more gain than lows), LED clipping to ground, then the RAT's
+// backwards Filter control (up = darker). Has its own noise gate.
+// ===========================================================================
+struct Rat
+{
+    BQ inHp, f1, f2, out; OP legA, legB, gbw; OS4 os; PedalGate ng; Smooth dist, lvl;
+    float cFilt, sr, gateK;
+    void prepare(float sr_)
+    {
+        sr = sr_; inHp.init(); f1.init(); f2.init(); out.init(); inHp.c = bqHP(40.f, 0.7f, sr); out.c = bqHP(70.f, 0.7f, sr);
+        legA.y = legB.y = gbw.y = 0.f; legA.set(1539.f, sr); legB.set(60.f, sr); gbw.set(7500.f, sr);
+        os.init(sr); ng.prepare(sr); dist.init(0.75f, 15.f, sr); lvl.init(0.2f, 15.f, sr); cFilt = -1.f; gateK = 0.f;
+    }
+    void set(float d, float filter, float level, float gate)
+    {
+        dist.t = d; lvl.t = dB2g(-36.f + 36.f * level) * (level < 0.01f ? 0.f : 1.f); gateK = gate;
+        if (filter != cFilt)
+        {
+            cFilt = filter; const float fc = 16000.f * exp2_(-filter * 5.f);
+            f1.c = bqLP(fc, 0.6f, sr); f2.c = bqLP(fc * 2.5f, 0.7f, sr);
+        }
+    }
+    inline float run(float x)
+    {
+        const float v = inHp.run(x), d = dist.tick(), rf = 4.f + 1400.f * d * d * d + 180.f * d;
+        float y = v + rf * (v - legA.run(v)) + rf * 0.085f * (v - legB.run(v));
+        y = gbw.run(y);
+        y = os.run(y, [](float s) { const float q = s * s; return s / sqrt_(sqrt_(1.f + q * q)); });
+        y = out.run(f2.run(f1.run(y))) * lvl.tick();
+        return ng.run(x, y, gateK);
+    }
+};
+
+// ===========================================================================
 // Octaver: dry + octave down + octave up, each with its own level.
 // POLY = waveform-aligned pitch shifting (tracks chords); CLASSIC = analogue
-// flip-flop divider (down) and full-wave rectifier (up); DRIVE = poly + fuzz.
+// flip-flop divider (down) and full-wave rectifier (up); DRIVE = poly octaves
+// and dry, all run through the Turbo RAT.
 // ===========================================================================
 struct Octaver
 {
-    PolyShift pd, pu; BQ lpD, lpU, inB, drD, drU, rHp, rLp; OP cDa, cDb;
+    PolyShift pd, pu; BQ lpD, lpU, inB, rHp, rLp; OP cDa, cDb; Rat rat;
     float W, incD, incU; int P, L; float envS, envF, aS, aSr, aF, aFr; bool sq, ff;
-    Smooth gD, gU, gDry, on;
+    Smooth gD, gU, gDry, on, drive;
 
     void prepare(float sr)
     {
-        pd.clear(); pu.clear();
+        pd.clear(); pu.clear(); rat.prepare(sr);
         W = 0.030f * sr; if (W > 2400.f) W = 2400.f;
         P = (int)(0.014f * sr); if (P > 900) P = 900; L = (int)(0.006f * sr); if (L > 300) L = 300; if (L < 64) L = 64;
         incD = 0.5f / W; incU = 1.0f / W;
         lpD.init(); lpD.c = bqLP(2600.f, 0.6f, sr);
         lpU.init(); lpU.c = bqLP(6000.f, 0.6f, sr);
-        drD.init(); drD.c = bqLP(2200.f, 0.7f, sr);
-        drU.init(); drU.c = bqLP(4500.f, 0.7f, sr);
         inB.init(); inB.c = bqLP(950.f, 0.7f, sr);
         rHp.init(); rHp.c = bqHP(110.f, 0.7f, sr);
         rLp.init(); rLp.c = bqLP(3200.f, 0.7f, sr);
         cDa.y = cDb.y = 0.f; cDa.set(650.f, sr); cDb.set(650.f, sr);
         envS = envF = 0.f; sq = ff = false;
         aS = opCoef(0.4f, sr); aSr = opCoef(40.f, sr); aF = opCoef(3.f, sr); aFr = opCoef(70.f, sr);
-        gD.init(0.f, 12.f, sr); gU.init(0.f, 12.f, sr); gDry.init(1.f, 12.f, sr); on.init(0.f, 12.f, sr);
+        gD.init(0.f, 12.f, sr); gU.init(0.f, 12.f, sr); gDry.init(1.f, 12.f, sr); on.init(0.f, 12.f, sr); drive.init(0.f, 12.f, sr);
     }
     bool active() const { return on.v > 0.0005f || on.t > 0.5f; }
     inline float run(float x, int mode)
@@ -387,12 +485,14 @@ struct Octaver
         }
         else
         {
-            dn = pd.run(x, incD, W, P, L, false);
-            up = pu.run(x, incU, W, P, L, true);
-            if (mode == 2) { dn = drD.run(ftanh(dn * 6.f) * 0.55f); up = drU.run(ftanh(up * 6.f) * 0.55f); }
-            else { dn = lpD.run(dn); up = lpU.run(up); }
+            dn = lpD.run(pd.run(x, incD, W, P, L, false));
+            up = lpU.run(pu.run(x, incU, W, P, L, true));
         }
-        return x * (lDry * fade + (1.f - fade)) + (dn * lD + up * lU) * fade;
+        float wet = x * lDry + dn * lD + up * lU;
+        drive.t = mode == 2 ? 1.f : 0.f;
+        const float dr = drive.tick();
+        if (dr > 0.0005f || mode == 2) wet += (rat.run(wet) - wet) * dr;
+        return x * (1.f - fade) + wet * fade;
     }
 };
 
@@ -402,90 +502,93 @@ struct Octaver
 // ===========================================================================
 struct Voice
 {
-    float inHp, preDb; int n;
+    float inHp, preHz, preDb_, preQ;            // tightening + push *before* the clipping
+    float preDb; int n;
     float g[4], bias[4], cHp[4], cLp[4];
-    float midHz, midDb, midQ, bassHz, bassDb, trebHz, trebDb, pwr;
+    float mudHz, mudDb, midHz, midDb, midQ, bassHz, bassDb, trebHz, trebDb, pwr;
     float cabHp, cabLp, resHz, resDb, hiHz, hiDb, notchHz, notchDb;
-    float outDb;
+    float comp, outDb;
 };
 
 const Voice kVoice[4] = {
-    // REKT - modern rectifier-style metal: tight, scooped, 4 cascaded stages
-    { 115.f, -4.f, 4, {4.5f, 3.5f, 3.0f, 2.0f}, {0.10f, 0.08f, 0.05f, 0.03f},
-      {60.f, 90.f, 130.f, 180.f}, {9000.f, 8000.f, 7000.f, 6000.f},
-      620.f, -7.0f, 0.7f, 100.f, 4.0f, 3200.f, 2.5f, 1.4f,
-      85.f, 5200.f, 105.f, 3.5f, 2800.f, 3.5f, 480.f, -2.5f, -5.9f },
-    // ALT - 90s alt-rock crunch: mid forward, looser, two stages
-    { 110.f, 0.f, 2, {4.0f, 3.0f, 0.f, 0.f}, {0.15f, 0.08f, 0.f, 0.f},
-      {50.f, 75.f, 0.f, 0.f}, {9500.f, 8000.f, 0.f, 0.f},
-      1100.f, 2.5f, 0.9f, 100.f, 1.5f, 3500.f, 3.0f, 1.3f,
-      80.f, 6400.f, 110.f, 2.5f, 3000.f, 2.5f, 600.f, -1.5f, -8.0f },
-    // SLO - 80s high gain lead: thick mids, smooth sustain, three stages
-    { 95.f, -4.f, 3, {4.0f, 3.5f, 2.0f, 0.f}, {0.12f, 0.10f, 0.05f, 0.f},
-      {55.f, 80.f, 120.f, 0.f}, {8500.f, 7500.f, 6500.f, 0.f},
-      900.f, 3.5f, 0.8f, 120.f, 2.0f, 3000.f, 2.5f, 1.6f,
-      80.f, 5800.f, 115.f, 3.0f, 2300.f, 3.0f, 500.f, -2.0f, -7.2f },
-    // CLEAN - glassy, compressed, sparkling
-    { 70.f, 0.f, 1, {1.2f, 0.f, 0.f, 0.f}, {0.02f, 0.f, 0.f, 0.f},
-      {40.f, 0.f, 0.f, 0.f}, {14000.f, 0.f, 0.f, 0.f},
-      2500.f, 1.0f, 0.7f, 100.f, 0.f, 4000.f, 3.5f, 1.0f,
-      70.f, 9500.f, 120.f, 1.5f, 3200.f, 1.5f, 700.f, -1.0f, 0.7f },
+    // REKT - Rectifier into a 4x12, Killswitch Engage: huge gain, very tight, aggressive
+    { 190.f, 1300.f, 6.f, 0.6f,
+      0.f, 4, {14.f, 9.f, 6.f, 3.5f}, {0.10f, 0.08f, 0.05f, 0.03f},
+      {150.f, 120.f, 90.f, 70.f}, {9500.f, 8500.f, 7500.f, 6500.f},
+      360.f, -4.5f, 680.f, -3.5f, 0.8f, 110.f, 0.0f, 3000.f, 4.0f, 1.3f,
+      105.f, 5600.f, 120.f, 1.5f, 2500.f, 3.5f, 4200.f, -2.0f, 0.f, -8.4f },
+    // ALT - Weezer: Mesa thickness with Marshall upper mids, big open crunch
+    { 140.f, 900.f, 5.f, 0.7f,
+      0.f, 3, {10.f, 6.f, 3.5f, 0.f}, {0.16f, 0.10f, 0.05f, 0.f},
+      {110.f, 90.f, 70.f, 0.f}, {10000.f, 8500.f, 7000.f, 0.f},
+      330.f, -3.5f, 1300.f, 2.5f, 0.8f, 120.f, 0.5f, 3400.f, 4.0f, 1.3f,
+      95.f, 6200.f, 125.f, 1.5f, 2900.f, 3.0f, 4600.f, -1.5f, 0.f, -9.3f },
+    // SLO - Soldano SLO 100, Dokken: saturated, singing, hot upper mids
+    { 160.f, 1050.f, 6.5f, 0.6f,
+      0.f, 4, {11.f, 8.f, 5.f, 2.5f}, {0.14f, 0.10f, 0.06f, 0.03f},
+      {130.f, 110.f, 90.f, 70.f}, {9000.f, 8000.f, 7000.f, 6200.f},
+      340.f, -4.5f, 1100.f, 2.0f, 0.8f, 120.f, 0.0f, 3100.f, 4.0f, 1.4f,
+      100.f, 5900.f, 125.f, 1.5f, 2600.f, 3.0f, 4400.f, -1.5f, 0.f, -8.9f },
+    // CLEAN - Rockman X100 CLN2: bright, squashed, glassy
+    { 130.f, 2800.f, 4.f, 0.6f,
+      -10.f, 1, {1.1f, 0.f, 0.f, 0.f}, {0.02f, 0.f, 0.f, 0.f},
+      {60.f, 0.f, 0.f, 0.f}, {15000.f, 0.f, 0.f, 0.f},
+      380.f, -4.5f, 2500.f, 2.0f, 0.7f, 120.f, -2.0f, 3500.f, 6.5f, 1.0f,
+      110.f, 9500.f, 130.f, 0.f, 3600.f, 3.0f, 700.f, -1.5f, 1.f, 7.3f },
 };
 
 struct Amp
 {
-    // base-rate filters
-    BQ inHp, mid, bass, treb, cabHp, cabLp1, cabLp2, res, hi, notch;
-    // 2x domain
-    BQ upA, upB, dnA, dnB; BQ cHp[4]; OP cLp[4];
-    Smooth pre, ampM, cabM; int tone; float sr;
+    BQ inHp, preEq, mud, mid, bass, treb, cabHp, cabLp1, cabLp2, res, hi, notch;
+    OS4 os; BQ cHp[4]; OP cLp[4];   // gain stages run at 4x
+    Smooth pre, ampM, cabM; int tone; float sr, env, aAtk, aRel;
 
     void prepare(float sr_)
     {
         sr = sr_;
-        inHp.init(); mid.init(); bass.init(); treb.init(); cabHp.init(); cabLp1.init(); cabLp2.init();
-        res.init(); hi.init(); notch.init();
-        const float sr2 = sr * 2.f, fc = sr * 0.46f;
-        upA.init(); upB.init(); dnA.init(); dnB.init();
-        upA.c = bqLP(fc, 0.5412f, sr2); upB.c = bqLP(fc, 1.3066f, sr2);
-        dnA.c = upA.c; dnB.c = upB.c;
+        inHp.init(); preEq.init(); mud.init(); mid.init(); bass.init(); treb.init(); cabHp.init(); cabLp1.init(); cabLp2.init();
+        res.init(); hi.init(); notch.init(); os.init(sr);
+        env = 0.f; aAtk = opCoef(9.f, sr); aRel = opCoef(220.f, sr);
         for (int i = 0; i < 4; ++i) { cHp[i].init(); cLp[i].y = 0.f; cLp[i].a = 0.5f; }
         pre.init(1.f, 12.f, sr); ampM.init(1.f, 12.f, sr); cabM.init(1.f, 12.f, sr); tone = -1;
     }
     void setVoice(int t, float bassK, float trebK)
     {
-        tone = t; const Voice& v = kVoice[t]; const float sr2 = sr * 2.f;
+        tone = t; const Voice& v = kVoice[t]; const float sr4 = sr * 4.f;
         inHp.c = bqHP(v.inHp, 0.7f, sr);
-        for (int i = 0; i < v.n; ++i) { cHp[i].c = bqHP(v.cHp[i], 0.6f, sr2); cLp[i].set(v.cLp[i], sr2); }
+        preEq.c = bqPeak(v.preHz, v.preQ, v.preDb_, sr);
+        for (int i = 0; i < v.n; ++i) { cHp[i].c = bqHP(v.cHp[i], 0.6f, sr4); cLp[i].set(v.cLp[i], sr4); }
+        mud.c   = bqPeak(v.mudHz, 0.9f, v.mudDb, sr);
         mid.c   = bqPeak(v.midHz, v.midQ, v.midDb, sr);
         bass.c  = bqLowShelf(v.bassHz, v.bassDb + (bassK - 0.5f) * 18.f, sr);
         treb.c  = bqHighShelf(v.trebHz, v.trebDb + (trebK - 0.5f) * 18.f, sr);
-        cabHp.c = bqHP(v.cabHp, 0.7f, sr);
+        cabHp.c = bqHP(v.cabHp, 0.8f, sr);
         cabLp1.c = bqLP(v.cabLp, 0.5412f, sr); cabLp2.c = bqLP(v.cabLp * 1.08f, 1.3066f, sr);
         res.c = bqPeak(v.resHz, 1.1f, v.resDb, sr);
         hi.c = bqPeak(v.hiHz, 1.1f, v.hiDb, sr);
-        notch.c = bqPeak(v.notchHz, 1.2f, v.notchDb, sr);
-    }
-    inline float stages(float s, const Voice& v)
-    {
-        for (int k = 0; k < v.n; ++k)
-        {
-            s = ftanh(s * v.g[k] + v.bias[k]) - ftanh(v.bias[k]);
-            s = cLp[k].run(cHp[k].run(s));
-        }
-        return s;
+        notch.c = bqPeak(v.notchHz, 1.6f, v.notchDb, sr);
     }
     inline float run(float x, float outGain)
     {
         const Voice& v = kVoice[tone]; const float xin = x;
-        x = inHp.run(x) * pre.tick();
-        // 2x oversampled gain stages
-        const float u0 = upB.run(upA.run(x * 2.f)), u1 = upB.run(upA.run(0.f));
-        const float s0 = stages(u0, v), s1 = stages(u1, v);
-        const float d0 = dnB.run(dnA.run(s0)); (void)d0;
-        float y = dnB.run(dnA.run(s1));
+        x = preEq.run(inHp.run(x)) * pre.tick();
+        if (v.comp > 0.f)   // the X100's built-in squash
+        {
+            const float a = fabs_(x);
+            env += (a > env ? aAtk : aRel) * (a - env);
+            x *= 3.4f / (1.f + 16.f * env);
+        }
+        float y = os.run(x, [this, &v](float s)
+        {
+            for (int k = 0; k < v.n; ++k)
+            {
+                s = ftanh(s * v.g[k] + v.bias[k]) - ftanh(v.bias[k]);
+                s = cLp[k].run(cHp[k].run(s));
+            }
+            return s;
+        });
         // tone stack + power amp + cabinet
-        y = treb.run(bass.run(mid.run(y)));
+        y = treb.run(bass.run(mid.run(mud.run(y))));
         y = ftanh(y * v.pwr) * (1.f / v.pwr);
         const float yc = notch.run(hi.run(res.run(cabLp2.run(cabLp1.run(cabHp.run(y))))));
         const float cm = cabM.tick(), am = ampM.tick();
@@ -759,14 +862,15 @@ enum Param
     P_TONE, P_RAD, P_RADMIX, P_RADRATE, P_DRIVE, P_LEVEL, P_GATE, P_GTHR, P_GREL,
     P_BASS, P_TREB, P_TUNER, P_BOOST, P_BGAIN, P_BVOICE, P_OCT, P_OMODE, P_OCT1,
     P_OCTUP, P_ODIR, P_DLY, P_DTIME, P_DFB, P_HALO, P_DMIX, P_RADDEPTH, P_INGAIN, P_HIZ, P_HIZAMT, P_AMP, P_CAB, P_REV, P_RMIX, P_RDEPTH, P_RTONE, P_COMPON, P_COMP,
-    P_NOTE, P_CENTS, P_STROBE, P_COUNT
+    P_NOTE, P_CENTS, P_STROBE,
+    // added in 1.1 (appended, so the 1.0 parameter numbers don't move)
+    P_BDRIVE, P_BBRIGHT, P_BGATE, P_RATDIST, P_RATFILT, P_RATLVL, P_RATGATE, P_COUNT
 };
 enum Kind { K_FLOAT, K_LOG, K_CHOICE, K_BOOL };
 
 struct ParamSpec { const char* name; const char* unit; int kind; float lo, hi, def; int n; const char* const* names; int dec; };
 
 const char* const kToneN[]  = { "REKT", "ALT", "SLO", "CLEAN" };
-const char* const kBVoiceN[] = { "EP", "TIGHT" };
 const char* const kOModeN[] = { "POLY", "CLASSIC", "DRIVE" };
 const char* const kNoteN[]  = { "--", "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
 
@@ -784,8 +888,8 @@ const ParamSpec kSpec[P_COUNT] = {
     { "Treble", "%", K_FLOAT, 0, 100, 50, 0, 0, 0 },
     { "Tuner", "", K_BOOL, 0, 1, 0, 0, 0, 0 },
     { "Boost", "", K_BOOL, 0, 1, 0, 0, 0, 0 },
-    { "Boost Gain", "dB", K_FLOAT, 0, 20, 9, 0, 0, 1 },
-    { "Boost Voice", "", K_CHOICE, 0, 1, 0, 2, kBVoiceN, 0 },
+    { "PD Volume", "dB", K_FLOAT, 0, 20, 10, 0, 0, 1 },
+    { "PD Attack", "%", K_FLOAT, 0, 100, 55, 0, 0, 0 },
     { "Octaver", "", K_BOOL, 0, 1, 0, 0, 0, 0 },
     { "Oct Mode", "", K_CHOICE, 0, 2, 0, 3, kOModeN, 0 },
     { "Oct Down", "%", K_FLOAT, 0, 100, 60, 0, 0, 0 },
@@ -811,6 +915,13 @@ const ParamSpec kSpec[P_COUNT] = {
     { "Note", "", K_CHOICE, 0, 12, 0, 13, kNoteN, 0 },
     { "Cents", "ct", K_FLOAT, -50, 50, 0, 0, 0, 1 },
     { "Strobe", "", K_FLOAT, 0, 1, 0, 0, 0, 2 },
+    { "PD Drive", "%", K_FLOAT, 0, 100, 15, 0, 0, 0 },
+    { "PD Bright", "%", K_FLOAT, 0, 100, 60, 0, 0, 0 },
+    { "PD Gate", "dB", K_FLOAT, -80, -20, -58, 0, 0, 0 },
+    { "RAT Dist", "%", K_FLOAT, 0, 100, 80, 0, 0, 0 },
+    { "RAT Filter", "%", K_FLOAT, 0, 100, 35, 0, 0, 0 },
+    { "RAT Level", "%", K_FLOAT, 0, 100, 50, 0, 0, 0 },
+    { "RAT Gate", "dB", K_FLOAT, -80, -20, -55, 0, 0, 0 },
 };
 
 inline float plainOf(int i, float v)
@@ -867,8 +978,8 @@ struct Engine
 
     Gate gate; Comp comp; Octaver oct; Boost boost; Amp amp; Chorus chorus; Halo halo; Reverb rev; Tuner tuner;
     Smooth level, mute, radOn; BQ dcL, dcR;
-    float cTone, cBass, cTreb, cBVoice, cGrel, cHiz;
-    BQ hizPk, hizS1, hizS2; Smooth inGain;
+    float cTone, cBass, cTreb, cGrel, cHiz;
+    BQ hizPk, hizS1; Smooth inGain, hizGain;
 
     void applyDefaults()
     {
@@ -882,8 +993,8 @@ struct Engine
         chorus.prepare(sr); halo.prepare(sr); rev.prepare(sr); tuner.prepare(sr);
         level.init(1.f, 15.f, sr); mute.init(1.f, 10.f, sr); radOn.init(0.f, 15.f, sr);
         dcL.init(); dcR.init(); dcL.c = bqHP(18.f, 0.7f, sr); dcR.c = dcL.c;
-        hizPk.init(); hizS1.init(); hizS2.init(); inGain.init(1.f, 15.f, sr);
-        cTone = cBass = cTreb = cBVoice = cGrel = cHiz = -1.f; ready = true;
+        hizPk.init(); hizS1.init(); inGain.init(1.f, 15.f, sr); hizGain.init(1.f, 15.f, sr);
+        cTone = cBass = cTreb = cGrel = cHiz = -1.f; ready = true;
     }
 
     float P(int i) const { return plainOf(i, pv[i]); }
@@ -895,26 +1006,27 @@ struct Engine
         const float bassK = pv[P_BASS], trebK = pv[P_TREB];
         if ((float)tone != cTone || bassK != cBass || trebK != cTreb)
         { cTone = (float)tone; cBass = bassK; cTreb = trebK; amp.setVoice(tone, bassK, trebK); }
-        const int bv = (int)P(P_BVOICE);
-        if ((float)bv != cBVoice) { cBVoice = (float)bv; boost.setVoice(bv, sr); }
+        boost.set(pv[P_BVOICE], pv[P_BBRIGHT], pv[P_BDRIVE], pv[P_BGATE]);
+        oct.rat.set(pv[P_RATDIST], pv[P_RATFILT], pv[P_RATLVL], pv[P_RATGATE]);
         // Hi-Z compensation: a line input loads the pickups (~10k), which rolls off the
-        // top end and flattens the pickup resonance. Put the highs and the resonant
-        // peak back with a presence peak plus two high shelves.
+        // top end and leaves it dark and boomy. Put the highs and the resonant peak back,
+        // and add the gain an instrument input would have had. The gain goes in after
+        // the gate, so it doesn't move the gate threshold.
         const bool hizOn = P(P_HIZ) > 0.5f; const float hz = pv[P_HIZAMT];
         if (hz != cHiz)
         {
             cHiz = hz;
-            hizPk.c = bqPeak(3400.f, 0.8f, 8.f * hz, sr);
-            hizS1.c = bqHighShelf(1800.f, 5.f * hz, sr);
-            hizS2.c = bqHighShelf(6000.f, 4.f * hz, sr);
+            hizPk.c = bqPeak(3400.f, 0.8f, 5.f * hz, sr);
+            hizS1.c = bqHighShelf(1300.f, 8.f * hz, sr);
         }
+        hizGain.t = hizOn ? dB2g(15.f * hz) : 1.f;
         inGain.t = dB2g(P(P_INGAIN));
         const float grel = P(P_GREL);
         if (grel != cGrel) { cGrel = grel; gate.setRelease(grel, sr); }
 
         const Voice& vo = kVoice[tone];
         const float drive = pv[P_DRIVE];
-        amp.pre.t = dB2g(vo.preDb + (drive - 0.5f) * 22.f);
+        amp.pre.t = dB2g(vo.preDb + (drive - 0.5f) * 36.f);
         const float lvl = dB2g(P(P_LEVEL));
         level.t = lvl;
         const bool gateOn = P(P_GATE) > 0.5f;
@@ -948,9 +1060,9 @@ struct Engine
         {
             float x = monoMode == 1 ? inL[i] : (monoMode == 2 ? inR[i] : 0.5f * (inL[i] + inR[i]));
             x *= inGain.tick();
-            if (hizOn) x = hizS2.run(hizS1.run(hizPk.run(x)));
+            if (hizOn) x = hizS1.run(hizPk.run(x));
             tuner.push(x);
-            x = gate.run(x, gateOn, gthr);
+            x = gate.run(x, gateOn, gthr) * hizGain.tick();
             x = comp.run(x);
             if (oct.active() || octOn) x = oct.run(x, omode);
             x = boost.run(x);
@@ -1002,9 +1114,9 @@ void loadProgram(Engine& e, int idx)
     auto S = [&](int p, float plain) { e.pv[p] = normOf(p, plain); };
     switch (idx)
     {
-        case 0: S(P_TONE, 0); S(P_DRIVE, 62); S(P_GTHR, -52); S(P_BOOST, 1); S(P_BVOICE, 1); S(P_BGAIN, 8); break;
+        case 0: S(P_TONE, 0); S(P_DRIVE, 62); S(P_GTHR, -52); S(P_BOOST, 1); S(P_BVOICE, 65); S(P_BGAIN, 10); break;
         case 1: S(P_TONE, 1); S(P_DRIVE, 52); S(P_GTHR, -58); break;
-        case 2: S(P_TONE, 2); S(P_DRIVE, 56); S(P_COMPON, 1); S(P_COMP, 30); S(P_REV, 1); S(P_RMIX, 20); S(P_BOOST, 1); S(P_BVOICE, 0); S(P_BGAIN, 6);
+        case 2: S(P_TONE, 2); S(P_DRIVE, 56); S(P_COMPON, 1); S(P_COMP, 30); S(P_REV, 1); S(P_RMIX, 20); S(P_BOOST, 1); S(P_BVOICE, 35); S(P_BGAIN, 6);
                 S(P_RAD, 1); S(P_RADMIX, 35); S(P_DLY, 1); S(P_DMIX, 24); S(P_HALO, 60); break;
         case 3: S(P_TONE, 3); S(P_DRIVE, 28); S(P_COMPON, 1); S(P_COMP, 55); S(P_REV, 1); S(P_RMIX, 28); S(P_GTHR, -64); S(P_RAD, 1); S(P_RADMIX, 55); S(P_DLY, 1); S(P_DMIX, 18); break;
         case 4: S(P_TONE, 2); S(P_DRIVE, 58); S(P_OCT, 1); S(P_OMODE, 0); S(P_OCT1, 65); S(P_OCTUP, 25); S(P_BOOST, 1); break;
@@ -1049,6 +1161,7 @@ void paramDisplay(Engine& e, int i, char* out)
         if (i == P_NOTE && (int)p == 0) { cpy(out, "--", 24); return; }
         cpy(out, s.names[(int)p], 24); return;
     }
+    if ((i == P_BGATE || i == P_RATGATE) && e.pv[i] < 0.005f) { cpy(out, "OFF", 24); return; }
     char t[16]; fmtNum(t, p, s.dec, i == P_CENTS ? 1 : 0); cpy(out, t, 24);
     if (s.unit[0]) { cat(out, " ", 24); cat(out, s.unit, 24); }
 }
@@ -1072,7 +1185,7 @@ iptr dispatch(AEffect* a, i32 op, i32 index, iptr value, void* ptr, float opt)
         case effSetBlockSize: return 0;
         case effMainsChanged: if (value) e.prepare(e.sr); return 0;
         case effProcessEvents: return 1;
-        case effCanBeAutomated: return (index >= 0 && index < P_NOTE) ? 1 : 0;
+        case effCanBeAutomated: return (index >= 0 && index < P_COUNT && (index < P_NOTE || index > P_STROBE)) ? 1 : 0;
         case effGetInputProperties:
         case effGetOutputProperties:
         {
@@ -1085,7 +1198,7 @@ iptr dispatch(AEffect* a, i32 op, i32 index, iptr value, void* ptr, float opt)
         case effGetEffectName: cpy(s, "MetalGuy", 32); return 1;
         case effGetProductString: cpy(s, "MetalGuy", 32); return 1;
         case effGetVendorString: cpy(s, "Doctor Disco", 64); return 1;
-        case effGetVendorVersion: return 1000;
+        case effGetVendorVersion: return 1100;
         case effGetTailSize: return 0;
         case effGetVstVersion: return 2400;
         case effStartProcess: case effStopProcess: return 0;
@@ -1114,7 +1227,7 @@ MD_EXPORT AEffect* VSTPluginMain(HostCallback)
     f.setParameter = setParam; f.getParameter = getParam;
     f.numPrograms = 5; f.numParams = P_COUNT; f.numInputs = 2; f.numOutputs = 2;
     f.flags = effFlagsCanReplacing; f.initialDelay = e.gate.lookN;
-    f.object = inst; f.uniqueID = 0x44644d67; f.version = 1000;
+    f.object = inst; f.uniqueID = 0x44644d67; f.version = 1100;
     f.processReplacing = procRep; f.processDoubleReplacing = 0;
     return &f;
 }

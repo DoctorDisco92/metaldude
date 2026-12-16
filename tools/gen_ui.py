@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Writes TUI.json and Q-Links.json for the MetalGuy MPC screen skin.
 Usage: gen_ui.py <output dir>     (images come from gen_skin.py)"""
-import json, os, sys
+import copy, json, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from params import P
 
@@ -65,79 +65,107 @@ def tab(name, idx, comps, qb=None, sub=0):
             "componentDefinition": page(comps), "qlinkBoundsData": qb if qb is not None else []}
 
 
-def tone_buttons(y):
-    xs = [20, 332, 644, 956]
-    return [button(f"tone {n}", f"tone_{n}", (x, y, 300, 64), P['TONE'], i, 4) for i, (n, x) in enumerate(zip(('rekt', 'alt', 'slo', 'clean'), xs))]
+# Five-column grid for the two control pages. Only three tabs are used: on a
+# Key 37 the fourth tab does not open, so everything has to fit in the first three.
+CW, CH = 256, 118
+
+
+def cell(col, row):
+    return col * CW, 34 + row * CH
+
+
+def cknob(name, param, col, row):
+    x, y = cell(col, row)
+    return comp(name, 'knobCompact', {"version": 1, "handleName": "Data"}, (x, y, CW, 107), remap=param, hw=True)
+
+
+def ctoggle(name, stem, param, col, row):
+    x, y = cell(col, row)
+    return button(name, f"tog_{stem}", (x + 18, y + 22, 220, 64), param)
+
+
+def compact_def(defs):
+    """knobWithFocus, re-laid-out to fit a 256 px column."""
+    lst = defs['localComponentDefinitions']
+    d = copy.deepcopy(next(e for e in lst if e['key'] == 'knobWithFocus'))
+    d['key'] = 'knobCompact'
+    for c in d['value']['componentsData']:
+        n = c['componentData']['name']
+        c['bounds']['bounds'] = {'focus': f'0 0 {CW} 107', 'knob': '8 14 80 80', 'name': '93 30 161 40'}[n]
+        if n == 'name':
+            c['componentData']['data']['textStyle']['font']['height'] = 21.0
+    lst.append(d)
+    return defs
 
 
 def build():
     bg = lambda: image('bg', 'dark.png', (0, 0, 1280, 628))
-    # ---- AMP (the pedal face)
+    # ---- AMP (the pedal face, with the strobe tuner in the middle)
     amp = [image('panel', 'panel.png', (0, 0, 1280, 628))]
     for i, n in enumerate(('rekt', 'alt', 'slo', 'clean')):
-        amp.append(button(f"tone {n}", f"tone_{n}", (60, 22 + 78 * i, 300, 64), P['TONE'], i, 4))
+        amp.append(button(f"tone {n}", f"tone_{n}", (48, 22 + 78 * i, 300, 64), P['TONE'], i, 4))
     for i, (n, pa) in enumerate((('rad', 'RAD'), ('oct', 'OCT'), ('dly', 'DLY'), ('verb', 'REV'))):
-        amp.append(button(f"top {n}", f"top_{n}", (1030, 22 + 78 * i, 200, 64), P[pa]))
+        amp.append(button(f"top {n}", f"top_{n}", (1042, 22 + 78 * i, 200, 64), P[pa]))
     amp.append(button('foot boost', 'foot_boost', (110, 412, 170, 170), P['BOOST']))
     amp.append(button('foot rad', 'foot_rad', (1000, 412, 170, 170), P['RAD']))
-
-    # ---- TONE
-    tone = [bg(), header('hdr', 'TONE  /  AMP - CAB - HI-Z INPUT - GATE'),
-            toggle('amp', 'amp', P['AMP'], 0, 0), knob('drive', P['DRIVE'], 1, 0), knob('bass', P['BASS'], 2, 0), knob('treble', P['TREB'], 3, 0),
-            toggle('cab', 'cab', P['CAB'], 0, 1), knob('level', P['LEVEL'], 1, 1), knob('in gain', P['INGAIN'], 2, 1), knob('hiz amt', P['HIZAMT'], 3, 1),
-            toggle('gate', 'gate', P['GATE'], 0, 2), knob('gate thr', P['GTHR'], 1, 2), knob('gate rel', P['GREL'], 2, 2),
-            toggle('hiz', 'hiz', P['HIZ'], 3, 2)] + tone_buttons(518)
-    # ---- PRE-FX (in signal order: compressor > octaver > boost)
-    boct = [bg(), header('hdr', 'PRE-FX  /  COMPRESSOR > OCTAVER > BOOST  (BEFORE THE AMP)'),
-            toggle('comp', 'comp', P['COMPON'], 0, 0), knob('comp amt', P['COMP'], 1, 0),
-            toggle('oct', 'oct', P['OCT'], 0, 1), knob('dry', P['ODIR'], 1, 1), knob('down', P['OCT1'], 2, 1), knob('up', P['OCTUP'], 3, 1)]
-    for i, (n, x) in enumerate((('poly', 52), ('classic', 372), ('drive', 692))):
-        boct.append(button(f"mode {n}", f"mode_{n}", (x, 372, 280, 64), P['OMODE'], i, 3))
-    boct += [toggle('boost', 'boost', P['BOOST'], 0, 3), knob('boost gain', P['BGAIN'], 1, 3),
-             button('voice', 'voice', (COLX[2] + 29, ROWY[3] + 22, 220, 64), P['BVOICE'])]
-    # ---- FX
-    fx = [bg(), header('hdr', 'FX  /  RAD CHORUS - HALO DELAY - WET REVERB'),
-          toggle('rad', 'rad', P['RAD'], 0, 0), knob('rad mix', P['RADMIX'], 1, 0), knob('rad rate', P['RADRATE'], 2, 0), knob('rad depth', P['RADDEPTH'], 3, 0),
-          toggle('delay', 'dly', P['DLY'], 0, 1), knob('dly time', P['DTIME'], 1, 1), knob('dly fdbk', P['DFB'], 2, 1), knob('halo', P['HALO'], 3, 1),
-          toggle('reverb', 'rev', P['REV'], 0, 2), knob('rev mix', P['RMIX'], 1, 2), knob('rev depth', P['RDEPTH'], 2, 2), knob('rev tone', P['RTONE'], 3, 2),
-          knob('dly mix', P['DMIX'], 1, 3)]
-    # ---- TUNE
-    tune = [bg(), header('hdr', 'STROBE TUNER  /  OUTPUT IS MUTED WHILE THE TUNER IS ON', 960),
-            image('strobe frame', 'strobe_bg.png', (190, 76, 900, 300)),
+    amp += [image('strobe frame', 'strobe_bg.png', (370, 24, 650, 186)),
             comp('strobe', 'Plotter', {"version": 1, "backgroundColour": "ff05080a", "lineColourStart": "ff4ef08c", "lineColourEnd": "ff4ef08c",
                                         "horizLineGradient": False, "lineWidth": 3.0, "fillColourStart": "004ef08c", "fillColourEnd": "004ef08c",
                                         "horizFillGradient": False, "fillZero": 0.0, "dataHandle": "Data", "dataMin": 0.0, "dataMax": 1.0,
                                         "drawHistory": True, "historyDirection": "Left", "historyColour1": "ff1d6b41", "historyColour2": "ff08120d",
-                                        "historyTime": 3.0, "historySkipFrames": 2}, (200, 86, 880, 280), remap=P['STROBE'], show='Show'),
-            value_label('note', P['NOTE'], (140, 380, 900, 120), 104.0, 'Bold', 'ffefe9e1'),
-            value_label('cents', P['CENTS'], (140, 500, 900, 70), 44.0, 'SemiBold', 'ff9ad9a8'),
-            button('tuner', 'tog_tuner', (1030, 4, 220, 64), P['TUNER'])]
+                                        "historyTime": 3.0, "historySkipFrames": 2}, (380, 34, 630, 166), remap=P['STROBE'], show='Show'),
+            value_label('note', P['NOTE'], (370, 214, 200, 110), 90.0, 'Bold', 'ffefe9e1'),
+            value_label('cents', P['CENTS'], (570, 244, 210, 54), 38.0, 'SemiBold', 'ff9ad9a8'),
+            button('tuner', 'tog_tuner', (792, 238, 220, 64), P['TUNER'])]
 
-    defs = json.load(open(os.path.join(HERE, 'ui_defs.json')))
+    # ---- TONE + FX
+    tone = [bg(), header('hdr', 'TONE + FX  /  AMP - GATE - HI-Z - RAD - DELAY - REVERB')]
+    rows = [
+        [('t', 'amp', 'AMP'), ('k', 'DRIVE'), ('k', 'BASS'), ('k', 'TREB'), ('k', 'LEVEL')],
+        [('t', 'cab', 'CAB'), ('t', 'gate', 'GATE'), ('k', 'GTHR'), ('k', 'GREL'), ('t', 'hiz', 'HIZ')],
+        [('t', 'rad', 'RAD'), ('k', 'RADMIX'), ('k', 'RADRATE'), ('k', 'RADDEPTH'), ('k', 'INGAIN')],
+        [('t', 'dly', 'DLY'), ('k', 'DTIME'), ('k', 'DFB'), ('k', 'HALO'), ('k', 'DMIX')],
+        [('t', 'rev', 'REV'), ('k', 'RMIX'), ('k', 'RDEPTH'), ('k', 'RTONE'), ('k', 'HIZAMT')],
+    ]
+    for r, row in enumerate(rows):
+        for c, it in enumerate(row):
+            tone.append(ctoggle(it[1], it[1], P[it[2]], c, r) if it[0] == 't' else cknob(it[1].lower(), P[it[1]], c, r))
+
+    # ---- PEDALS
+    ped = [bg(), header('hdr', 'PEDALS  /  PRECISION DRIVE - COMPRESSOR - OCTAVER - TURBO RAT (DRIVE MODE)', 1200),
+           ctoggle('boost', 'boost', P['BOOST'], 0, 0), cknob('pd volume', P['BGAIN'], 1, 0), cknob('pd drive', P['BDRIVE'], 2, 0),
+           cknob('pd attack', P['BVOICE'], 3, 0), cknob('pd bright', P['BBRIGHT'], 4, 0),
+           ctoggle('comp', 'comp', P['COMPON'], 0, 1), cknob('comp amt', P['COMP'], 1, 1), cknob('pd gate', P['BGATE'], 4, 1),
+           ctoggle('oct', 'oct', P['OCT'], 0, 2), cknob('dry', P['ODIR'], 1, 2), cknob('down', P['OCT1'], 2, 2), cknob('up', P['OCTUP'], 3, 2),
+           cknob('rat dist', P['RATDIST'], 0, 4), cknob('rat filter', P['RATFILT'], 1, 4), cknob('rat level', P['RATLVL'], 2, 4), cknob('rat gate', P['RATGATE'], 3, 4)]
+    for i, n in enumerate(('poly', 'classic', 'drive')):
+        x, y = cell(i, 3)
+        ped.append(button(f"mode {n}", f"mode_{n}", (x + 8, y + 22, 240, 64), P['OMODE'], i, 3))
+
+    defs = compact_def(json.load(open(os.path.join(HERE, 'ui_defs.json'))))
     repl = [{"key": f"Parameter {P['TONE']}", "value": ["REKT", "ALT", "SLO", "CLEAN"]},
-            {"key": f"Parameter {P['BVOICE']}", "value": ["EP", "TIGHT"]},
             {"key": f"Parameter {P['OMODE']}", "value": ["POLY", "CLASSIC", "DRIVE"]},
             {"key": f"Parameter {P['NOTE']}", "value": ["--", "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]}]
-    tabs = [tab('AMP', 0, amp), tab('TONE', 1, tone, QCOLS), tab('PRE-FX', 2, boct, QCOLS), tab('FX', 3, fx, QCOLS), tab('TUNE', 3, tune, None, 1)]
+    tabs = [tab('AMP', 0, amp), tab('TONE + FX', 1, tone, QCOLS), tab('PEDALS', 2, ped, QCOLS)]
     return {"pageData": {"version": 1, "componentDefinitions": defs, "replacementStrings": repl,
                          "info": {"version": 1, "type": "CompleteDescription"}, "tabs": tabs}}
 
 
 def qlinks():
-    def row(tab_i, mapping, sub=1):
+    def row(tab_i, names):
         q = {f"Q-Link {i}": -1 for i in range(1, 17)}
-        for i, p in enumerate(mapping, 1): q[f"Q-Link {i}"] = p
-        return {"Tab": tab_i, "SubTab": sub, "Bank Direction": "Column", "Q-Links": q}
+        for i, n in enumerate(names, 1): q[f"Q-Link {i}"] = P[n]
+        return {"Tab": tab_i, "SubTab": 1, "Bank Direction": "Column", "Q-Links": q}
     screen = [row(1, []),
-              row(2, [P['DRIVE'], P['BASS'], P['TREB'], P['LEVEL'], P['GTHR'], P['GREL'], P['INGAIN'], P['HIZAMT']]),
-              row(3, [P['COMP'], P['ODIR'], P['OCT1'], P['OCTUP'], P['BGAIN']]),
-              row(4, [P['RADMIX'], P['RADRATE'], P['RADDEPTH'], P['DTIME'], P['DFB'], P['HALO'], P['DMIX'], P['RMIX'], P['RDEPTH'], P['RTONE']]),
-              row(4, [], 2)]
-    prog = [P['DRIVE'], P['BASS'], P['TREB'], P['LEVEL'], P['RADMIX'], P['RADRATE'], P['DTIME'], P['DMIX'],
-            P['RMIX'], P['RDEPTH'], P['BGAIN'], P['OCT1'], P['OCTUP'], P['ODIR'], P['COMP'], P['INGAIN']]
+              row(2, ['DRIVE', 'BASS', 'TREB', 'LEVEL', 'GTHR', 'GREL', 'INGAIN', 'HIZAMT',
+                      'RADMIX', 'DTIME', 'DFB', 'DMIX', 'HALO', 'RMIX', 'RDEPTH', 'RTONE']),
+              row(3, ['BGAIN', 'BDRIVE', 'BVOICE', 'BBRIGHT', 'BGATE', 'COMP', 'ODIR', 'OCT1', 'OCTUP',
+                      'RATDIST', 'RATFILT', 'RATLVL', 'RATGATE'])]
+    prog = ['DRIVE', 'BASS', 'TREB', 'LEVEL', 'RADMIX', 'RADRATE', 'DTIME', 'DMIX',
+            'RMIX', 'RDEPTH', 'BGAIN', 'OCT1', 'OCTUP', 'ODIR', 'COMP', 'INGAIN']
     return {"version": 4, "info": {"version": 1, "type": "CompleteDescription"},
             "Screen Mode Q-Links": {"version": 4, "map": screen},
-            "Program Mode Q-Links": {f"Q-Link {i}": p for i, p in enumerate(prog, 1)}}
+            "Program Mode Q-Links": {f"Q-Link {i}": P[n] for i, n in enumerate(prog, 1)}}
 
 
 if __name__ == '__main__':

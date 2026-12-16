@@ -5,7 +5,7 @@ import json, os, shutil, subprocess, sys, zipfile, tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'tools'))
 from params import P
-VER = '1.0.0'
+VER = '1.1.0'
 NAME = 'Doctor Disco - VST - MetalGuy'
 
 
@@ -23,7 +23,7 @@ def main():
             "knobs": [{"parameter": P['DRIVE'], "label": "Drive"}, {"parameter": P['LEVEL'], "label": "Level"}, {"parameter": P['GTHR'], "label": "Gate Thr"}],
             "shiftKnobs": [{"parameter": P['DTIME'], "label": "Dly Time"}, {"parameter": P['RMIX'], "label": "Rev Mix"}, {"parameter": P['TONE'], "label": "Tone"}],
             "file32": "VST/metalguy-arm32.so", "file64": "VST/metalguy-arm64.so",
-            "description": "MetalGuy: Rockman X100 style insert processor. Chain: Hi-Z > gate > compressor > octaver > boost > amp (REKT/ALT/SLO/CLEAN) > cab > RAD chorus > Halo delay > WET reverb, plus a strobe tuner.",
+            "description": "MetalGuy: Rockman X100 style insert processor. Chain: Hi-Z > gate > compressor > octaver (with Turbo RAT style drive) > Precision Drive style boost > amp (REKT/ALT/SLO/CLEAN) > cab > RAD chorus > Halo delay > WET reverb, plus a strobe tuner.",
             "author": "Doctor Disco", "url": "https://github.com/DoctorDisco92/metalguy", "license": "MIT"}
     json.dump(meta, open(os.path.join(top, 'plugin.json'), 'w'), indent=2)
     open(os.path.join(top, 'version.xml'), 'w').write(

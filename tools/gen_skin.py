@@ -270,7 +270,7 @@ def make_dark():
 
 
 def make_strobe():
-    w, h = 900, 300
+    w, h = 650, 186
     img = Image.new('RGBA', (w, h), (0, 0, 0, 0)); d = ImageDraw.Draw(img)
     yy, xx = np.mgrid[0:h, 0:w]
     metal = np.clip(120 + (-(xx / w) - (yy / h)) * 60 + 14 * np.sin(xx / 7.0), 50, 220)
@@ -309,12 +309,10 @@ def build(outdir):
     for key, txt in (('amp', 'AMP'), ('cab', 'CAB'), ('hiz', 'HI-Z'), ('gate', 'GATE'), ('boost', 'BOOST'), ('comp', 'COMP'),
                      ('oct', 'OCTAVER'), ('rad', 'RAD'), ('dly', 'DELAY'), ('rev', 'REVERB'), ('tuner', 'TUNER')):
         for on in (False, True):
-            save(stamped(txt, (220, 64), fs=30 if len(txt) > 5 else (34 if len(txt) == 5 else 40), spacing=6, on=on), outdir, f'tog_{key}_{"on" if on else "off"}.png')
-    for on in (False, True):
-        save(stamped('TIGHT' if on else 'EP', (220, 64), fs=40, spacing=7, on=on), outdir, f'voice_{"on" if on else "off"}.png')
+            save(stamped(txt, (220, 64), fs=26 if len(txt) > 6 else (30 if len(txt) > 5 else (34 if len(txt) == 5 else 40)), spacing=3 if len(txt) > 6 else 6, on=on), outdir, f'tog_{key}_{"on" if on else "off"}.png')
     for key, txt in (('poly', 'POLY'), ('classic', 'CLASSIC'), ('drive', 'DRIVE')):
         for on in (False, True):
-            save(stamped(txt, (280, 64), fs=40, spacing=7, on=on), outdir, f'mode_{key}_{"on" if on else "off"}.png')
+            save(stamped(txt, (240, 64), fs=30, spacing=5, on=on), outdir, f'mode_{key}_{"on" if on else "off"}.png')
     for key in ('boost', 'rad'):
         for on in (False, True):
             save(footswitch(on), outdir, f'foot_{key}_{"on" if on else "off"}.png')
