@@ -60,8 +60,8 @@ def page(components, bg='ff131211'):
 QCOLS = ["10 35 320 557", "322 35 320 557", "634 35 320 557", "946 35 325 557"]
 
 
-def tab(name, idx, comps, qb=None):
-    return {"version": 1, "tabName": name, "fnKeyIndex": idx, "fnKeySubIndex": 0,
+def tab(name, idx, comps, qb=None, sub=0):
+    return {"version": 1, "tabName": name, "fnKeyIndex": idx, "fnKeySubIndex": sub,
             "componentDefinition": page(comps), "qlinkBoundsData": qb if qb is not None else []}
 
 
@@ -118,21 +118,21 @@ def build():
             {"key": f"Parameter {P['BVOICE']}", "value": ["EP", "TIGHT"]},
             {"key": f"Parameter {P['OMODE']}", "value": ["POLY", "CLASSIC", "DRIVE"]},
             {"key": f"Parameter {P['NOTE']}", "value": ["--", "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]}]
-    tabs = [tab('AMP', 0, amp), tab('TONE', 1, tone, QCOLS), tab('PRE-FX', 2, boct, QCOLS), tab('FX', 3, fx, QCOLS), tab('TUNE', 4, tune)]
+    tabs = [tab('AMP', 0, amp), tab('TONE', 1, tone, QCOLS), tab('PRE-FX', 2, boct, QCOLS), tab('FX', 3, fx, QCOLS), tab('TUNE', 3, tune, None, 1)]
     return {"pageData": {"version": 1, "componentDefinitions": defs, "replacementStrings": repl,
                          "info": {"version": 1, "type": "CompleteDescription"}, "tabs": tabs}}
 
 
 def qlinks():
-    def row(tab_i, mapping):
+    def row(tab_i, mapping, sub=1):
         q = {f"Q-Link {i}": -1 for i in range(1, 17)}
         for i, p in enumerate(mapping, 1): q[f"Q-Link {i}"] = p
-        return {"Tab": tab_i, "SubTab": 1, "Bank Direction": "Column", "Q-Links": q}
+        return {"Tab": tab_i, "SubTab": sub, "Bank Direction": "Column", "Q-Links": q}
     screen = [row(1, []),
               row(2, [P['DRIVE'], P['BASS'], P['TREB'], P['LEVEL'], P['GTHR'], P['GREL'], P['INGAIN'], P['HIZAMT']]),
               row(3, [P['COMP'], P['ODIR'], P['OCT1'], P['OCTUP'], P['BGAIN']]),
               row(4, [P['RADMIX'], P['RADRATE'], P['RADDEPTH'], P['DTIME'], P['DFB'], P['HALO'], P['DMIX'], P['RMIX'], P['RDEPTH'], P['RTONE']]),
-              row(5, [])]
+              row(4, [], 2)]
     prog = [P['DRIVE'], P['BASS'], P['TREB'], P['LEVEL'], P['RADMIX'], P['RADRATE'], P['DTIME'], P['DMIX'],
             P['RMIX'], P['RDEPTH'], P['BGAIN'], P['OCT1'], P['OCTUP'], P['ODIR'], P['COMP'], P['INGAIN']]
     return {"version": 4, "info": {"version": 1, "type": "CompleteDescription"},
