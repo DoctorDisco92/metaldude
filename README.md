@@ -36,10 +36,10 @@ Needs clang + lld. `./build.sh` builds ARM32 and ARM64 `.so` files and a native 
 
 ## Honest status
 
-- **Not tested on real hardware.** The DSP was tested only in a native test host (63 automated checks: pitch accuracy, levels, gate, tuner accuracy, stability fuzz). Nobody has listened to the tones yet, so expect to tweak voicings by ear.
+- Run on an MPC Key 37 (1.1.0). No other models have been tried. The DSP also has 63 automated checks in a native test host.
 - The plugin folder layout, `plugin.json`, and skin/Q-Link JSON are modeled on an earlier working plugin, not verified against an official spec, and no `version.xml` is included. The open-mpc catalog tooling generates its own packaging and may need adjustments.
 - The strobe display refresh depends on how often the MPC polls parameters.
 - The octaver uses time-domain pitch shifting: good on chords, slightly artifacty on the lowest notes.
-- Which ARM variant the Key 37 Gen 1 loads (32-bit vs 64-bit) is assumed; both are included.
+- Both 32-bit and 64-bit ARM builds are included.
 
 MIT licensed.
