@@ -27,6 +27,6 @@ Naming and branding: the name and skin art are original (MetalGuy logo, generic 
 - [x] Docs synced: no docs needed (catalog entry only)
 - [x] Device-generic
 
-SHA-256 of `MetalGuy-1.0.0-mpc-sdk.zip` (the release asset): `REPLACE_WITH_SHA_OF_PUBLISHED_ASSET`
+SHA-256 of `MetalGuy-1.0.0-mpc-sdk.zip` (the release asset): `17db7f32fd6591d900bda0f2d5641e2bd02ad97acdee5267b21d46c89a363492`
 
 `python3 tools/catalog_build.py --check-registry`: 559 entries, 0 problems.
