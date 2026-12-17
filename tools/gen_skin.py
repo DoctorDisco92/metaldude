@@ -310,7 +310,7 @@ def build(outdir):
                      ('oct', 'OCTAVER'), ('rad', 'RAD'), ('dly', 'DELAY'), ('rev', 'REVERB'), ('tuner', 'TUNER')):
         for on in (False, True):
             save(stamped(txt, (220, 64), fs=26 if len(txt) > 6 else (30 if len(txt) > 5 else (34 if len(txt) == 5 else 40)), spacing=3 if len(txt) > 6 else 6, on=on), outdir, f'tog_{key}_{"on" if on else "off"}.png')
-    for key, txt in (('poly', 'POLY'), ('classic', 'CLASSIC'), ('drive', 'DRIVE')):
+    for key, txt in (('poly', 'POLY'), ('orange', 'ORANGE'), ('rodent', 'RODENT')):
         for on in (False, True):
             save(stamped(txt, (240, 64), fs=30, spacing=5, on=on), outdir, f'mode_{key}_{"on" if on else "off"}.png')
     for key in ('boost', 'rad'):

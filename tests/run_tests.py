@@ -1,3 +1,4 @@
+import os, tempfile
 #!/usr/bin/env python3
 """MetalGuy DSP regression tests. Drives the real VSTPluginMain entry point of
 the native build (same source as the ARM binaries) through tests/host.cpp.
@@ -70,6 +71,19 @@ st2 = lg2[lg2[:, 0] > 2.0 * SR][:, 3]; d2 = np.diff(st2); d2[d2 < -0.5] += 1; d2
 check('tuner: strobe drifts one way sharp, other way flat', np.sum(d) > 0 > np.sum(d2))
 m, _ = run(tone(110, 1.0), dict(TUNER=1.0)); check('tuner: mutes output while on', rms_db(m[SR // 2:]) < -80)
 
+def host_reports(x, params):
+    path = os.path.join(tempfile.mkdtemp(), 'h'); os.environ['MG_HOSTLOG'] = path
+    try: run(x, params)
+    finally: del os.environ['MG_HOSTLOG']
+    return [float(v) for v in open(path).read().split()]
+h_ = host_reports(tone(110 * 2 ** (12 / 1200), 3.0), dict(TUNER=1.0))
+check('tuner: tells the host the note changed', h_[0] >= 1 and round(h_[4] * 12) == 10)
+check('tuner: tells the host the cents changed', h_[1] >= 1 and abs(h_[5] * 100 - 50 - 12) < 3)
+check('tuner: keeps the strobe moving on screen', h_[2] > 10)
+check('tuner: asks the host to redraw the text, rate limited', 1 <= h_[3] <= 35, f'{h_[3]:.0f} in 3 s')
+h_ = host_reports(tone(110, 2.0), dict(TUNER=0.0))
+check('tuner: silent towards the host while off', sum(h_[:4]) == 0)
+
 # ---------------------------------------------------------------- octaver
 base = dict(TONE=1.0, GATE=0, HIZ=0, AMP=0.0, OCT=1.0, ODIR=0.0, OCT1=0.0, OCTUP=0.0, DRIVE=0.1, OMODE=0.0)  # near-linear
 n220 = tone(220, 2.0, amp=0.05, harm=(1, 0.3, 0.1))
@@ -78,10 +92,6 @@ y, _ = run(n220, dict(base, OCT1=0.4)); f1, _ = peak_hz(y, 40, 300, start=SR // 
 check('octaver POLY: down (220 -> 110 Hz)', abs(f1 - 110) < 3, f'{f1:.1f} Hz')
 y, _ = run(s220, dict(base, OCTUP=0.4)); fu, _ = peak_hz(y, 300, 600, start=SR // 2)
 check('octaver POLY: up (220 -> 440 Hz)', abs(fu - 440) < 6, f'{fu:.1f} Hz')
-y, _ = run(n220, dict(base, OCT1=0.4, OMODE=0.5)); fc, _ = peak_hz(y, 40, 300, start=SR // 2)
-check('octaver CLASSIC: flip-flop divide (220 -> 110 Hz)', abs(fc - 110) < 3, f'{fc:.1f} Hz')
-y, _ = run(s220, dict(base, OCTUP=0.4, OMODE=0.5)); fcu, _ = peak_hz(y, 300, 600, start=SR // 2)
-check('octaver CLASSIC: rectifier up (220 -> 440 Hz)', abs(fcu - 440) < 6, f'{fcu:.1f} Hz')
 chord2 = (tone(196, 2.5, .05, harm=(1, .3)) + tone(247, 2.5, .05, harm=(1, .3)))
 y, _ = run(chord2, dict(base, OCT1=0.6)); f, s = spec(y[SR // 2:SR // 2 + 65536], n=65536)
 pk98 = s[(f > 95) & (f < 101)].max(); pk123 = s[(f > 120) & (f < 127)].max(); floor = np.median(s[(f > 60) & (f < 90)])
@@ -136,17 +146,24 @@ hz_ = (np.random.default_rng(1).standard_normal(SR * 2) * 10 ** (-66 / 20)).asty
 q0, _ = run(hz_, dict(pb, BDRIVE=0.6, BGAIN=1.0)); q1, _ = run(hz_, dict(pb, BDRIVE=0.6, BGAIN=1.0, BGATE=0.55))
 check('PD: its own gate shuts off hiss', rms_db(q0[SR:]) - rms_db(q1[SR:]) > 35)
 
-# ---------------------------------------------------------------- Turbo RAT (octaver DRIVE)
-rt = dict(TONE=1.0, GATE=0, HIZ=0, AMP=0.0, CAB=0.0, BOOST=0.0, OCT=1.0, OCT1=0.0, OCTUP=0.0, ODIR=1.0, OMODE=1.0, RATGATE=0.0)
-r1, _ = run(sx, rt); r0, _ = run(sx, dict(rt, OMODE=0.0))
-check('RAT: DRIVE mode is heavily distorted, POLY is not', harm_db(r1) > -12 and harm_db(r0) < -60, f'{harm_db(r1):.0f} / {harm_db(r0):.0f} dB')
-def ratHF(k):
-    y_, _ = run(sx, dict(rt, RATFILT=k)); f, s_ = spec(y_[SR // 2:SR // 2 + 65536], n=65536); return 10 * np.log10((s_[f > 4000] ** 2).sum() / (s_ ** 2).sum())
-check('RAT: Filter darkens as it goes up', ratHF(1.0) < ratHF(0.0) - 10, f'{ratHF(0.0):.1f} -> {ratHF(1.0):.1f} dB')
-g0, _ = run(hz_, rt); g1, _ = run(hz_, dict(rt, RATGATE=0.6))
-check('RAT: its own gate shuts off hiss (main gate off)', rms_db(g0[SR:]) - rms_db(g1[SR:]) > 35)
-g2, _ = run(sx, dict(rt, RATGATE=0.5))
-check('RAT: gate stays open while playing', abs(rms_db(g2[SR:]) - rms_db(r1[SR:])) < 0.5)
+# ---------------------------------------------------------------- Keeley modes (octaver ORANGE / RODENT)
+rt = dict(TONE=1.0, GATE=0, HIZ=0, AMP=0.0, CAB=0.0, BOOST=0.0, OCT=1.0, OCT1=0.0, OCTUP=0.0, ODIR=1.0, OMODE=1.0, RATGATE=0.0, ORGATE=0.0)
+r0, _ = run(sx, dict(rt, OMODE=0.0))
+check('octaver POLY is clean', harm_db(r0) < -60, f'{harm_db(r0):.0f} dB')
+for nm, om, filt, gate in (('ORANGE', 0.5, 'ORTONE', 'ORGATE'), ('RODENT', 1.0, 'RATFILT', 'RATGATE')):
+    m = dict(rt, OMODE=om)
+    r1, _ = run(sx, m)
+    check(f'{nm}: heavily distorted', harm_db(r1) > -12, f'{harm_db(r1):.0f} dB')
+    def hf(k, m=m, filt=filt):
+        y_, _ = run(sx, dict(m, **{filt: k})); f, s_ = spec(y_[SR // 2:SR // 2 + 65536], n=65536); return 10 * np.log10((s_[f > 4000] ** 2).sum() / (s_ ** 2).sum())
+    if nm == 'RODENT': check('RODENT: Filter darkens as it goes up', hf(1.0) < hf(0.0) - 10, f'{hf(0.0):.1f} -> {hf(1.0):.1f} dB')
+    else: check('ORANGE: Tone brightens as it goes up', hf(1.0) > hf(0.0) + 6, f'{hf(0.0):.1f} -> {hf(1.0):.1f} dB')
+    g0, _ = run(hz_, m); g1, _ = run(hz_, dict(m, **{gate: 0.6}))
+    check(f'{nm}: its own gate shuts off hiss (main gate off)', rms_db(g0[SR:]) - rms_db(g1[SR:]) > 35, f'{rms_db(g0[SR:]) - rms_db(g1[SR:]):.0f} dB')
+    g2, _ = run(sx, dict(m, **{gate: 0.5}))
+    check(f'{nm}: gate stays open while playing', abs(rms_db(g2[SR:]) - rms_db(r1[SR:])) < 0.5)
+    lo, _ = run(sx, dict(m, **{'ORDIST' if nm == 'ORANGE' else 'RATDIST': 0.1})); hi, _ = run(sx, dict(m, **{'ORDIST' if nm == 'ORANGE' else 'RATDIST': 1.0}))
+    check(f'{nm}: gain knob adds distortion', harm_db(hi) > harm_db(lo) + 3, f'{harm_db(lo):.0f} -> {harm_db(hi):.0f} dB')
 
 # ---------------------------------------------------------------- RAD chorus
 cx = tone(196, 2.0, 0.1, harm=(1, .4, .2))

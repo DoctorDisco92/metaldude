@@ -70,6 +70,15 @@ def tab(name, idx, comps, qb=None, sub=0):
 CW, CH = 256, 118
 
 
+def bank(col, row, n):
+    """Q-Link outline around n knobs in one row."""
+    return f"{col * CW + 2} {34 + row * CH + 2} {n * CW - 4} 105"
+
+
+TONE_BANKS = [bank(1, 0, 4), bank(1, 2, 4), bank(1, 3, 4), bank(1, 4, 4)]
+PEDAL_BANKS = [bank(1, 0, 4), bank(1, 2, 3), bank(1, 3, 4), bank(1, 4, 4)]
+
+
 def cell(col, row):
     return col * CW, 34 + row * CH
 
@@ -132,21 +141,22 @@ def build():
             tone.append(ctoggle(it[1], it[1], P[it[2]], c, r) if it[0] == 't' else cknob(it[1].lower(), P[it[1]], c, r))
 
     # ---- PEDALS
-    ped = [bg(), header('hdr', 'PEDALS  /  PRECISION DRIVE - COMPRESSOR - OCTAVER - TURBO RAT (DRIVE MODE)', 1200),
+    ped = [bg(), header('hdr', 'PEDALS  /  PRECISION DRIVE - COMPRESSOR - OCTAVER - ANGRY ORANGE - SUPER RODENT', 1200),
            ctoggle('boost', 'boost', P['BOOST'], 0, 0), cknob('pd volume', P['BGAIN'], 1, 0), cknob('pd drive', P['BDRIVE'], 2, 0),
            cknob('pd attack', P['BVOICE'], 3, 0), cknob('pd bright', P['BBRIGHT'], 4, 0),
-           ctoggle('comp', 'comp', P['COMPON'], 0, 1), cknob('comp amt', P['COMP'], 1, 1), cknob('pd gate', P['BGATE'], 4, 1),
+           ctoggle('comp', 'comp', P['COMPON'], 0, 1), cknob('comp amt', P['COMP'], 1, 1), cknob('pd gate', P['BGATE'], 2, 1),
            ctoggle('oct', 'oct', P['OCT'], 0, 2), cknob('dry', P['ODIR'], 1, 2), cknob('down', P['OCT1'], 2, 2), cknob('up', P['OCTUP'], 3, 2),
-           cknob('rat dist', P['RATDIST'], 0, 4), cknob('rat filter', P['RATFILT'], 1, 4), cknob('rat level', P['RATLVL'], 2, 4), cknob('rat gate', P['RATGATE'], 3, 4)]
-    for i, n in enumerate(('poly', 'classic', 'drive')):
-        x, y = cell(i, 3)
+           cknob('orange dist', P['ORDIST'], 1, 3), cknob('orange tone', P['ORTONE'], 2, 3), cknob('orange level', P['ORLVL'], 3, 3), cknob('orange gate', P['ORGATE'], 4, 3),
+           cknob('rodent gain', P['RATDIST'], 1, 4), cknob('rodent filter', P['RATFILT'], 2, 4), cknob('rodent level', P['RATLVL'], 3, 4), cknob('rodent gate', P['RATGATE'], 4, 4)]
+    for n, (col, row), i in (('poly', (4, 2), 0), ('orange', (0, 3), 1), ('rodent', (0, 4), 2)):
+        x, y = cell(col, row)
         ped.append(button(f"mode {n}", f"mode_{n}", (x + 8, y + 22, 240, 64), P['OMODE'], i, 3))
 
     defs = compact_def(json.load(open(os.path.join(HERE, 'ui_defs.json'))))
     repl = [{"key": f"Parameter {P['TONE']}", "value": ["REKT", "ALT", "SLO", "CLEAN"]},
-            {"key": f"Parameter {P['OMODE']}", "value": ["POLY", "CLASSIC", "DRIVE"]},
+            {"key": f"Parameter {P['OMODE']}", "value": ["POLY", "ORANGE", "RODENT"]},
             {"key": f"Parameter {P['NOTE']}", "value": ["--", "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]}]
-    tabs = [tab('AMP', 0, amp), tab('TONE + FX', 1, tone, QCOLS), tab('PEDALS', 2, ped, QCOLS)]
+    tabs = [tab('AMP', 0, amp), tab('TONE + FX', 1, tone, TONE_BANKS), tab('PEDALS', 2, ped, PEDAL_BANKS)]
     return {"pageData": {"version": 1, "componentDefinitions": defs, "replacementStrings": repl,
                          "info": {"version": 1, "type": "CompleteDescription"}, "tabs": tabs}}
 
@@ -156,11 +166,16 @@ def qlinks():
         q = {f"Q-Link {i}": -1 for i in range(1, 17)}
         for i, n in enumerate(names, 1): q[f"Q-Link {i}"] = P[n]
         return {"Tab": tab_i, "SubTab": 1, "Bank Direction": "Column", "Q-Links": q}
+    def bank_row(tab_i, banks):
+        r = row(tab_i, [])
+        for b, names in enumerate(banks):
+            for i, n in enumerate(names): r["Q-Links"][f"Q-Link {b * 4 + i + 1}"] = P[n]
+        return r
     screen = [row(1, []),
-              row(2, ['DRIVE', 'BASS', 'TREB', 'LEVEL', 'GTHR', 'GREL', 'INGAIN', 'HIZAMT',
-                      'RADMIX', 'DTIME', 'DFB', 'DMIX', 'HALO', 'RMIX', 'RDEPTH', 'RTONE']),
-              row(3, ['BGAIN', 'BDRIVE', 'BVOICE', 'BBRIGHT', 'BGATE', 'COMP', 'ODIR', 'OCT1', 'OCTUP',
-                      'RATDIST', 'RATFILT', 'RATLVL', 'RATGATE'])]
+              row(2, ['DRIVE', 'BASS', 'TREB', 'LEVEL', 'RADMIX', 'RADRATE', 'RADDEPTH', 'INGAIN',
+                      'DTIME', 'DFB', 'HALO', 'DMIX', 'RMIX', 'RDEPTH', 'RTONE', 'HIZAMT']),
+              bank_row(3, [['BGAIN', 'BDRIVE', 'BVOICE', 'BBRIGHT'], ['ODIR', 'OCT1', 'OCTUP'],
+                          ['ORDIST', 'ORTONE', 'ORLVL', 'ORGATE'], ['RATDIST', 'RATFILT', 'RATLVL', 'RATGATE']])]
     prog = ['DRIVE', 'BASS', 'TREB', 'LEVEL', 'RADMIX', 'RADRATE', 'DTIME', 'DMIX',
             'RMIX', 'RDEPTH', 'BGAIN', 'OCT1', 'OCTUP', 'ODIR', 'COMP', 'INGAIN']
     return {"version": 4, "info": {"version": 1, "type": "CompleteDescription"},

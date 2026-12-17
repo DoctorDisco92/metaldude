@@ -316,7 +316,7 @@ struct Boost
 
 // ===========================================================================
 // Octaver (Boss OC-5 style): POLY = pitch-shifting granular octaves that
-// track chords; CLASSIC = analogue flip-flop divider; DRIVE = poly + fuzz.
+// track chords; ORANGE / RODENT = poly + Keeley style distortion.
 // ===========================================================================
 struct PolyShift
 {
@@ -403,95 +403,111 @@ struct Comp
 // ===========================================================================
 struct Rat
 {
-    BQ inHp, f1, f2, out; OP legA, legB, gbw; OS4 os; PedalGate ng; Smooth dist, lvl;
+    // Keeley Super Rodent style: SD-1 mid-hump overdrive stage feeding a RAT op-amp
+    // stage with asymmetric hard diode clipping. Gate keyed from the pedal input.
+    BQ inHp, mid, f1, f2, out; OP legA, legB, gbw; OS4 os; PedalGate ng; Smooth dist, lvl;
     float cFilt, sr, gateK;
     void prepare(float sr_)
     {
-        sr = sr_; inHp.init(); f1.init(); f2.init(); out.init(); inHp.c = bqHP(40.f, 0.7f, sr); out.c = bqHP(70.f, 0.7f, sr);
-        legA.y = legB.y = gbw.y = 0.f; legA.set(1539.f, sr); legB.set(60.f, sr); gbw.set(7500.f, sr);
+        sr = sr_; inHp.init(); mid.init(); f1.init(); f2.init(); out.init(); inHp.c = bqHP(50.f, 0.7f, sr); out.c = bqHP(80.f, 0.7f, sr);
+        mid.c = bqPeak(720.f, 0.9f, 9.f, sr);
+        legA.y = legB.y = gbw.y = 0.f; legA.set(1539.f, sr); legB.set(60.f, sr); gbw.set(8500.f, sr);
         os.init(sr); ng.prepare(sr); dist.init(0.75f, 15.f, sr); lvl.init(0.2f, 15.f, sr); cFilt = -1.f; gateK = 0.f;
     }
     void set(float d, float filter, float level, float gate)
     {
-        dist.t = d; lvl.t = dB2g(-36.f + 36.f * level) * (level < 0.01f ? 0.f : 1.f); gateK = gate;
+        dist.t = d; lvl.t = dB2g(-34.f + 34.f * level) * (level < 0.01f ? 0.f : 1.f); gateK = gate;
         if (filter != cFilt)
         {
-            cFilt = filter; const float fc = 16000.f * exp2_(-filter * 5.f);
+            cFilt = filter; const float fc = 14000.f * exp2_(-filter * 4.6f);
             f1.c = bqLP(fc, 0.6f, sr); f2.c = bqLP(fc * 2.5f, 0.7f, sr);
         }
     }
     inline float run(float x)
     {
-        const float v = inHp.run(x), d = dist.tick(), rf = 4.f + 1400.f * d * d * d + 180.f * d;
-        float y = v + rf * (v - legA.run(v)) + rf * 0.085f * (v - legB.run(v));
+        float v = mid.run(inHp.run(x));
+        const float d = dist.tick(), rf = 6.f + 2400.f * d * d * d + 260.f * d;
+        float y = v + rf * (v - legA.run(v)) + rf * 0.11f * (v - legB.run(v));
         y = gbw.run(y);
-        y = os.run(y, [](float s) { const float q = s * s; return s / sqrt_(sqrt_(1.f + q * q)); });
+        // asymmetric hard clip: the two diode legs clip at different levels (even harmonics = grit)
+        y = os.run(y, [](float s) {
+            if (s < 0.f) s *= 1.35f;
+            const float q = s * s; float c = s / sqrt_(sqrt_(1.f + q * q));
+            return s < 0.f ? c * 0.72f : c; });
         y = out.run(f2.run(f1.run(y))) * lvl.tick();
+        return ng.run(x, y, gateK);
+    }
+};
+
+// Keeley Angry Orange style: DS-1 hard-clipping stage into Big Muff style
+// cascaded fuzz clipping with a scooped tone stack.
+struct Orange
+{
+    BQ inHp, f1, lp, hp, out; OP legA; OS4 os; PedalGate ng; Smooth dist, tone, lvl; float sr, gateK;
+    void prepare(float sr_)
+    {
+        sr = sr_; inHp.init(); f1.init(); lp.init(); hp.init(); out.init();
+        inHp.c = bqHP(70.f, 0.7f, sr); out.c = bqHP(70.f, 0.7f, sr);
+        f1.c = bqLP(7500.f, 0.7f, sr); lp.c = bqLP(1100.f, 0.7f, sr); hp.c = bqHP(1100.f, 0.7f, sr);
+        legA.y = 0.f; legA.set(600.f, sr);
+        os.init(sr); ng.prepare(sr); dist.init(0.75f, 15.f, sr); tone.init(0.5f, 15.f, sr); lvl.init(0.2f, 15.f, sr); gateK = 0.f;
+    }
+    void set(float d, float t, float level, float gate)
+    {
+        dist.t = d; tone.t = t; lvl.t = dB2g(-32.f + 32.f * level) * (level < 0.01f ? 0.f : 1.f); gateK = gate;
+    }
+    inline float run(float x)
+    {
+        const float v = inHp.run(x), d = dist.tick();
+        const float gA = 4.f + 70.f * d * d, gB = 5.f + 45.f * d;
+        const float e = v + 1.6f * (v - legA.run(v));
+        float y = os.run(e, [gA, gB](float s) {
+            s *= gA; const float q = s * s; s = s / sqrt_(sqrt_(1.f + q * q));        // DS-1 hard clip
+            float a = ftanh(s * gB * 0.35f);                                          // fuzz stage 1
+            float b = ftanh(a * gB * 0.35f + 0.18f) - ftanh(0.18f);                   // fuzz stage 2 (biased)
+            return b; });
+        y = f1.run(y);
+        const float t = tone.tick();
+        y = (lp.run(y) * (1.f - t) * 1.15f + hp.run(y) * t * 1.5f);
+        y = out.run(y) * lvl.tick();
         return ng.run(x, y, gateK);
     }
 };
 
 // ===========================================================================
 // Octaver: dry + octave down + octave up, each with its own level.
-// POLY = waveform-aligned pitch shifting (tracks chords); CLASSIC = analogue
-// flip-flop divider (down) and full-wave rectifier (up); DRIVE = poly octaves
-// and dry, all run through the Turbo RAT.
+// POLY = waveform-aligned pitch shifting (tracks chords). ORANGE / RODENT run the
+// same octaves + dry through a Keeley Angry Orange / Super Rodent style distortion.
 // ===========================================================================
 struct Octaver
 {
-    PolyShift pd, pu; BQ lpD, lpU, inB, rHp, rLp; OP cDa, cDb; Rat rat;
-    float W, incD, incU; int P, L; float envS, envF, aS, aSr, aF, aFr; bool sq, ff;
-    Smooth gD, gU, gDry, on, drive;
+    PolyShift pd, pu; BQ lpD, lpU; Rat rat; Orange orange;
+    float W, incD, incU; int P, L;
+    Smooth gD, gU, gDry, on, dOr, dRat;
 
     void prepare(float sr)
     {
-        pd.clear(); pu.clear(); rat.prepare(sr);
+        pd.clear(); pu.clear(); rat.prepare(sr); orange.prepare(sr);
         W = 0.030f * sr; if (W > 2400.f) W = 2400.f;
         P = (int)(0.014f * sr); if (P > 900) P = 900; L = (int)(0.006f * sr); if (L > 300) L = 300; if (L < 64) L = 64;
         incD = 0.5f / W; incU = 1.0f / W;
         lpD.init(); lpD.c = bqLP(2600.f, 0.6f, sr);
         lpU.init(); lpU.c = bqLP(6000.f, 0.6f, sr);
-        inB.init(); inB.c = bqLP(950.f, 0.7f, sr);
-        rHp.init(); rHp.c = bqHP(110.f, 0.7f, sr);
-        rLp.init(); rLp.c = bqLP(3200.f, 0.7f, sr);
-        cDa.y = cDb.y = 0.f; cDa.set(650.f, sr); cDb.set(650.f, sr);
-        envS = envF = 0.f; sq = ff = false;
-        aS = opCoef(0.4f, sr); aSr = opCoef(40.f, sr); aF = opCoef(3.f, sr); aFr = opCoef(70.f, sr);
-        gD.init(0.f, 12.f, sr); gU.init(0.f, 12.f, sr); gDry.init(1.f, 12.f, sr); on.init(0.f, 12.f, sr); drive.init(0.f, 12.f, sr);
+        gD.init(0.f, 12.f, sr); gU.init(0.f, 12.f, sr); gDry.init(1.f, 12.f, sr); on.init(0.f, 12.f, sr);
+        dOr.init(0.f, 12.f, sr); dRat.init(0.f, 12.f, sr);
     }
     bool active() const { return on.v > 0.0005f || on.t > 0.5f; }
     inline float run(float x, int mode)
     {
         const float fade = on.tick();
         const float lD = gD.tick(), lU = gU.tick(), lDry = gDry.tick();
-        float dn, up;
-        if (mode == 1)   // classic
-        {
-            const float xl = inB.run(x);
-            const float a = fabs_(xl);
-            envS += (a > envS ? aS : aSr) * (a - envS);
-            const float hy = 0.25f * envS;
-            const bool live = envS > 0.003f;
-            if (live)
-            {
-                if (!sq && xl > hy) { sq = true; ff = !ff; }
-                else if (sq && xl < -hy) sq = false;
-            }
-            const float ax = fabs_(x);
-            envF += (ax > envF ? aF : aFr) * (ax - envF);
-            const float e = live ? envF : 0.f;
-            dn = cDb.run(cDa.run(ff ? e : -e)) * 1.7f;
-            up = live ? rLp.run(rHp.run(a * 2.f)) * 1.8f : 0.f;
-        }
-        else
-        {
-            dn = lpD.run(pd.run(x, incD, W, P, L, false));
-            up = lpU.run(pu.run(x, incU, W, P, L, true));
-        }
+        const float dn = lpD.run(pd.run(x, incD, W, P, L, false));
+        const float up = lpU.run(pu.run(x, incU, W, P, L, true));
         float wet = x * lDry + dn * lD + up * lU;
-        drive.t = mode == 2 ? 1.f : 0.f;
-        const float dr = drive.tick();
-        if (dr > 0.0005f || mode == 2) wet += (rat.run(wet) - wet) * dr;
+        dOr.t = mode == 1 ? 1.f : 0.f; dRat.t = mode == 2 ? 1.f : 0.f;
+        const float wo = dOr.tick(), wr = dRat.tick();
+        if (wo > 0.0005f || mode == 1) wet += (orange.run(wet) - wet) * wo;
+        if (wr > 0.0005f || mode == 2) wet += (rat.run(wet) - wet) * wr;
         return x * (1.f - fade) + wet * fade;
     }
 };
@@ -506,7 +522,7 @@ struct Voice
     float preDb; int n;
     float g[4], bias[4], cHp[4], cLp[4];
     float mudHz, mudDb, midHz, midDb, midQ, bassHz, bassDb, trebHz, trebDb, pwr;
-    float cabHp, cabLp, resHz, resDb, hiHz, hiDb, notchHz, notchDb;
+    float cabTop;
     float comp, outDb;
 };
 
@@ -514,40 +530,76 @@ const Voice kVoice[4] = {
     // REKT - Rectifier into a 4x12, Killswitch Engage: huge gain, very tight, aggressive
     { 190.f, 1300.f, 6.f, 0.6f,
       0.f, 4, {14.f, 9.f, 6.f, 3.5f}, {0.10f, 0.08f, 0.05f, 0.03f},
-      {150.f, 120.f, 90.f, 70.f}, {9500.f, 8500.f, 7500.f, 6500.f},
-      360.f, -4.5f, 680.f, -3.5f, 0.8f, 110.f, 0.0f, 3000.f, 4.0f, 1.3f,
-      105.f, 5600.f, 120.f, 1.5f, 2500.f, 3.5f, 4200.f, -2.0f, 0.f, -8.4f },
+      {150.f, 120.f, 90.f, 70.f}, {12500.f, 11500.f, 10500.f, 9500.f},
+      360.f, -4.5f, 680.f, -3.5f, 0.8f, 110.f, 0.0f, 2700.f, 9.0f, 1.3f,
+      8200.f, 0.f, -6.9f },
     // ALT - Weezer: Mesa thickness with Marshall upper mids, big open crunch
     { 140.f, 900.f, 5.f, 0.7f,
       0.f, 3, {10.f, 6.f, 3.5f, 0.f}, {0.16f, 0.10f, 0.05f, 0.f},
-      {110.f, 90.f, 70.f, 0.f}, {10000.f, 8500.f, 7000.f, 0.f},
-      330.f, -3.5f, 1300.f, 2.5f, 0.8f, 120.f, 0.5f, 3400.f, 4.0f, 1.3f,
-      95.f, 6200.f, 125.f, 1.5f, 2900.f, 3.0f, 4600.f, -1.5f, 0.f, -9.3f },
+      {110.f, 90.f, 70.f, 0.f}, {13000.f, 11500.f, 10000.f, 0.f},
+      330.f, -3.5f, 1300.f, 2.5f, 0.8f, 120.f, 0.5f, 2900.f, 8.5f, 1.3f,
+      8500.f, 0.f, -8.6f },
     // SLO - Soldano SLO 100, Dokken: saturated, singing, hot upper mids
     { 160.f, 1050.f, 6.5f, 0.6f,
       0.f, 4, {11.f, 8.f, 5.f, 2.5f}, {0.14f, 0.10f, 0.06f, 0.03f},
-      {130.f, 110.f, 90.f, 70.f}, {9000.f, 8000.f, 7000.f, 6200.f},
-      340.f, -4.5f, 1100.f, 2.0f, 0.8f, 120.f, 0.0f, 3100.f, 4.0f, 1.4f,
-      100.f, 5900.f, 125.f, 1.5f, 2600.f, 3.0f, 4400.f, -1.5f, 0.f, -8.9f },
+      {130.f, 110.f, 90.f, 70.f}, {12000.f, 11000.f, 10000.f, 9000.f},
+      340.f, -4.5f, 1100.f, 2.0f, 0.8f, 120.f, 0.0f, 2700.f, 9.0f, 1.4f,
+      8300.f, 0.f, -8.0f },
     // CLEAN - Rockman X100 CLN2: bright, squashed, glassy
     { 130.f, 2800.f, 4.f, 0.6f,
       -10.f, 1, {1.1f, 0.f, 0.f, 0.f}, {0.02f, 0.f, 0.f, 0.f},
       {60.f, 0.f, 0.f, 0.f}, {15000.f, 0.f, 0.f, 0.f},
-      380.f, -4.5f, 2500.f, 2.0f, 0.7f, 120.f, -2.0f, 3500.f, 6.5f, 1.0f,
-      110.f, 9500.f, 130.f, 0.f, 3600.f, 3.0f, 700.f, -1.5f, 1.f, 7.3f },
+      380.f, -4.5f, 2500.f, 2.0f, 0.7f, 120.f, -2.0f, 3000.f, 10.0f, 1.0f,
+      10500.f, 1.f, 5.6f },
+};
+
+// ===========================================================================
+// Speaker cab: modelled Mesa oversized slant 4x12, Celestion V30 and G12M 25
+// blended 50/50, miked Fredman style (two SM57s at the same spot, one on axis
+// and one at 55 degrees, summed at equal level). Filter and delay model, not a
+// capture of a real cab.
+// ===========================================================================
+struct Cab
+{
+    BQ hp, thump, box, v1, v2, v3, g1, g2, g3, lp1, lp2; OP off; DL<64> mic; float d;
+    void init(float sr)
+    {
+        BQ* all[] = { &hp, &thump, &box, &v1, &v2, &v3, &g1, &g2, &g3, &lp1, &lp2 };
+        for (BQ* b : all) b->init();
+        mic.clear(); off.y = 0.f; off.set(4300.f, sr); d = 1.f + 0.000045f * sr;
+        hp.c = bqHP(78.f, 0.95f, sr);                 // oversized closed back
+        thump.c = bqPeak(115.f, 1.2f, 1.5f, sr);
+        box.c = bqPeak(430.f, 0.9f, -4.5f, sr);
+        v1.c = bqPeak(1250.f, 1.4f, -1.5f, sr);       // V30: upper-mid bite
+        v2.c = bqPeak(2450.f, 1.3f, 6.5f, sr);
+        v3.c = bqPeak(4100.f, 1.8f, 5.0f, sr);
+        g1.c = bqPeak(780.f, 0.9f, 2.5f, sr);         // G12M: woody mids, softer top
+        g2.c = bqPeak(2750.f, 1.1f, 4.0f, sr);
+        g3.c = bqHighShelf(4300.f, -1.5f, sr);
+    }
+    void setTop(float fc, float sr) { lp1.c = bqLP(fc, 0.5412f, sr); lp2.c = bqLP(fc * 1.08f, 1.3066f, sr); }
+    inline float run(float x)
+    {
+        const float c = box.run(thump.run(hp.run(x)));
+        float y = 0.5f * (v3.run(v2.run(v1.run(c))) + g3.run(g2.run(g1.run(c))));
+        y = lp2.run(lp1.run(y));
+        mic.push(y);
+        return 0.5f * (y + off.run(mic.tap(d)));
+    }
 };
 
 struct Amp
 {
-    BQ inHp, preEq, mud, mid, bass, treb, cabHp, cabLp1, cabLp2, res, hi, notch;
+    Cab cab;
+    BQ inHp, preEq, mud, mid, bass, treb;
     OS4 os; BQ cHp[4]; OP cLp[4];   // gain stages run at 4x
     Smooth pre, ampM, cabM; int tone; float sr, env, aAtk, aRel;
 
     void prepare(float sr_)
     {
         sr = sr_;
-        inHp.init(); preEq.init(); mud.init(); mid.init(); bass.init(); treb.init(); cabHp.init(); cabLp1.init(); cabLp2.init();
-        res.init(); hi.init(); notch.init(); os.init(sr);
+        inHp.init(); preEq.init(); mud.init(); mid.init(); bass.init(); treb.init(); cab.init(sr);
+        os.init(sr);
         env = 0.f; aAtk = opCoef(9.f, sr); aRel = opCoef(220.f, sr);
         for (int i = 0; i < 4; ++i) { cHp[i].init(); cLp[i].y = 0.f; cLp[i].a = 0.5f; }
         pre.init(1.f, 12.f, sr); ampM.init(1.f, 12.f, sr); cabM.init(1.f, 12.f, sr); tone = -1;
@@ -562,11 +614,7 @@ struct Amp
         mid.c   = bqPeak(v.midHz, v.midQ, v.midDb, sr);
         bass.c  = bqLowShelf(v.bassHz, v.bassDb + (bassK - 0.5f) * 18.f, sr);
         treb.c  = bqHighShelf(v.trebHz, v.trebDb + (trebK - 0.5f) * 18.f, sr);
-        cabHp.c = bqHP(v.cabHp, 0.8f, sr);
-        cabLp1.c = bqLP(v.cabLp, 0.5412f, sr); cabLp2.c = bqLP(v.cabLp * 1.08f, 1.3066f, sr);
-        res.c = bqPeak(v.resHz, 1.1f, v.resDb, sr);
-        hi.c = bqPeak(v.hiHz, 1.1f, v.hiDb, sr);
-        notch.c = bqPeak(v.notchHz, 1.6f, v.notchDb, sr);
+        cab.setTop(v.cabTop, sr);
     }
     inline float run(float x, float outGain)
     {
@@ -590,7 +638,7 @@ struct Amp
         // tone stack + power amp + cabinet
         y = treb.run(bass.run(mid.run(mud.run(y))));
         y = ftanh(y * v.pwr) * (1.f / v.pwr);
-        const float yc = notch.run(hi.run(res.run(cabLp2.run(cabLp1.run(cabHp.run(y))))));
+        const float yc = cab.run(y);
         const float cm = cabM.tick(), am = ampM.tick();
         y = y + (yc - y) * cm;
         return y * outGain * am + xin * (1.f - am);
@@ -864,14 +912,16 @@ enum Param
     P_OCTUP, P_ODIR, P_DLY, P_DTIME, P_DFB, P_HALO, P_DMIX, P_RADDEPTH, P_INGAIN, P_HIZ, P_HIZAMT, P_AMP, P_CAB, P_REV, P_RMIX, P_RDEPTH, P_RTONE, P_COMPON, P_COMP,
     P_NOTE, P_CENTS, P_STROBE,
     // added in 1.1 (appended, so the 1.0 parameter numbers don't move)
-    P_BDRIVE, P_BBRIGHT, P_BGATE, P_RATDIST, P_RATFILT, P_RATLVL, P_RATGATE, P_COUNT
+    P_BDRIVE, P_BBRIGHT, P_BGATE, P_RATDIST, P_RATFILT, P_RATLVL, P_RATGATE,
+    // added in 1.2 (Keeley Angry Orange modes)
+    P_ORDIST, P_ORTONE, P_ORLVL, P_ORGATE, P_COUNT
 };
 enum Kind { K_FLOAT, K_LOG, K_CHOICE, K_BOOL };
 
 struct ParamSpec { const char* name; const char* unit; int kind; float lo, hi, def; int n; const char* const* names; int dec; };
 
 const char* const kToneN[]  = { "REKT", "ALT", "SLO", "CLEAN" };
-const char* const kOModeN[] = { "POLY", "CLASSIC", "DRIVE" };
+const char* const kOModeN[] = { "POLY", "ORANGE", "RODENT" };
 const char* const kNoteN[]  = { "--", "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
 
 const ParamSpec kSpec[P_COUNT] = {
@@ -918,10 +968,14 @@ const ParamSpec kSpec[P_COUNT] = {
     { "PD Drive", "%", K_FLOAT, 0, 100, 15, 0, 0, 0 },
     { "PD Bright", "%", K_FLOAT, 0, 100, 60, 0, 0, 0 },
     { "PD Gate", "dB", K_FLOAT, -80, -20, -58, 0, 0, 0 },
-    { "RAT Dist", "%", K_FLOAT, 0, 100, 80, 0, 0, 0 },
-    { "RAT Filter", "%", K_FLOAT, 0, 100, 35, 0, 0, 0 },
-    { "RAT Level", "%", K_FLOAT, 0, 100, 50, 0, 0, 0 },
-    { "RAT Gate", "dB", K_FLOAT, -80, -20, -55, 0, 0, 0 },
+    { "Rodent Gain", "%", K_FLOAT, 0, 100, 80, 0, 0, 0 },
+    { "Rodent Filter", "%", K_FLOAT, 0, 100, 35, 0, 0, 0 },
+    { "Rodent Level", "%", K_FLOAT, 0, 100, 50, 0, 0, 0 },
+    { "Rodent Gate", "dB", K_FLOAT, -80, -20, -55, 0, 0, 0 },
+    { "Orange Dist", "%", K_FLOAT, 0, 100, 70, 0, 0, 0 },
+    { "Orange Tone", "%", K_FLOAT, 0, 100, 50, 0, 0, 0 },
+    { "Orange Level", "%", K_FLOAT, 0, 100, 50, 0, 0, 0 },
+    { "Orange Gate", "dB", K_FLOAT, -80, -20, -55, 0, 0, 0 },
 };
 
 inline float plainOf(int i, float v)
@@ -1008,6 +1062,7 @@ struct Engine
         { cTone = (float)tone; cBass = bassK; cTreb = trebK; amp.setVoice(tone, bassK, trebK); }
         boost.set(pv[P_BVOICE], pv[P_BBRIGHT], pv[P_BDRIVE], pv[P_BGATE]);
         oct.rat.set(pv[P_RATDIST], pv[P_RATFILT], pv[P_RATLVL], pv[P_RATGATE]);
+        oct.orange.set(pv[P_ORDIST], pv[P_ORTONE], pv[P_ORLVL], pv[P_ORGATE]);
         // Hi-Z compensation: a line input loads the pickups (~10k), which rolls off the
         // top end and leaves it dark and boomy. Put the highs and the resonant peak back,
         // and add the gain an instrument input would have had. The gain goes in after
@@ -1128,7 +1183,30 @@ void loadProgram(Engine& e, int idx)
 // ===========================================================================
 // VST2 glue
 // ===========================================================================
-struct Instance { AEffect fx; Engine eng; bool used; };
+struct Instance { AEffect fx; Engine eng; bool used; HostCallback host; int wait, textWait; float sent[3]; };
+
+// MPC only redraws a control when the plugin reports it. While the tuner runs,
+// send the read-outs that moved (~25 Hz) and ask for a text redraw when the note
+// or cents changed (~10 Hz at most). Called from the audio callback, after process.
+void reportTuner(AEffect* a, i32 n)
+{
+    Instance& in = *(Instance*)a->object; Engine& e = in.eng;
+    if (!in.host) return;
+    if (in.textWait > 0) in.textWait -= n;
+    in.wait -= n; if (in.wait > 0) return;
+    in.wait = (int)(e.sr * 0.04f);
+    bool text = false;
+    for (int k = 0; k < 3; ++k)
+    {
+        const int i = P_NOTE + k; const float v = e.pv[i];
+        const float step = k == 1 ? 0.004f : 0.002f;
+        if (k < 2 && in.textWait > 0) continue;
+        if (fabs_(v - in.sent[k]) < step) continue;
+        in.sent[k] = v; if (k < 2) text = true;
+        in.host(a, 0 /* audioMasterAutomate */, i, 0, 0, v);
+    }
+    if (text) { in.textWait = (int)(e.sr * 0.1f); in.host(a, 42 /* audioMasterUpdateDisplay */, 0, 0, 0, 0.f); }
+}
 Instance g_pool[4];
 
 Engine& E(AEffect* a) { return ((Instance*)a->object)->eng; }
@@ -1138,6 +1216,7 @@ void procRep(AEffect* a, float** in, float** out, i32 n)
     Engine& e = E(a); if (!e.ready) return;
     const float* il = in[0]; const float* ir = in[1] ? in[1] : in[0];
     e.process(il, ir, out[0], out[1], n);
+    reportTuner(a, n);
 }
 void procAcc(AEffect* a, float** in, float** out, i32 n)
 {
@@ -1161,7 +1240,7 @@ void paramDisplay(Engine& e, int i, char* out)
         if (i == P_NOTE && (int)p == 0) { cpy(out, "--", 24); return; }
         cpy(out, s.names[(int)p], 24); return;
     }
-    if ((i == P_BGATE || i == P_RATGATE) && e.pv[i] < 0.005f) { cpy(out, "OFF", 24); return; }
+    if ((i == P_BGATE || i == P_RATGATE || i == P_ORGATE) && e.pv[i] < 0.005f) { cpy(out, "OFF", 24); return; }
     char t[16]; fmtNum(t, p, s.dec, i == P_CENTS ? 1 : 0); cpy(out, t, 24);
     if (s.unit[0]) { cat(out, " ", 24); cat(out, s.unit, 24); }
 }
@@ -1198,7 +1277,7 @@ iptr dispatch(AEffect* a, i32 op, i32 index, iptr value, void* ptr, float opt)
         case effGetEffectName: cpy(s, "MetalGuy", 32); return 1;
         case effGetProductString: cpy(s, "MetalGuy", 32); return 1;
         case effGetVendorString: cpy(s, "Doctor Disco", 64); return 1;
-        case effGetVendorVersion: return 1100;
+        case effGetVendorVersion: return 1200;
         case effGetTailSize: return 0;
         case effGetVstVersion: return 2400;
         case effStartProcess: case effStopProcess: return 0;
@@ -1211,7 +1290,7 @@ iptr dispatch(AEffect* a, i32 op, i32 index, iptr value, void* ptr, float opt)
 MD_EXPORT AEffect* VSTPluginMain(HostCallback);
 MD_EXPORT AEffect* mdMain(HostCallback) __asm__("main");
 
-MD_EXPORT AEffect* VSTPluginMain(HostCallback)
+MD_EXPORT AEffect* VSTPluginMain(HostCallback cb)
 {
     Instance* inst = 0;
     for (int i = 0; i < 4; ++i) if (!g_pool[i].used) { inst = &g_pool[i]; break; }
@@ -1222,12 +1301,13 @@ MD_EXPORT AEffect* VSTPluginMain(HostCallback)
     e.applyDefaults(); loadProgram(e, 0);
     e.prepare(44100.f);
 
+    inst->host = cb; inst->wait = inst->textWait = 0; inst->sent[0] = 0.f; inst->sent[1] = 0.5f; inst->sent[2] = 0.5f;
     AEffect& f = inst->fx;
     f.magic = kEffectMagic; f.dispatcher = dispatch; f.process = procAcc;
     f.setParameter = setParam; f.getParameter = getParam;
     f.numPrograms = 5; f.numParams = P_COUNT; f.numInputs = 2; f.numOutputs = 2;
     f.flags = effFlagsCanReplacing; f.initialDelay = e.gate.lookN;
-    f.object = inst; f.uniqueID = 0x44644d67; f.version = 1100;
+    f.object = inst; f.uniqueID = 0x44644d67; f.version = 1200;
     f.processReplacing = procRep; f.processDoubleReplacing = 0;
     return &f;
 }

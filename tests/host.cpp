@@ -11,7 +11,13 @@
 #include <string.h>
 #include <vector>
 
-static iptr hostCb(AEffect*, i32, i32, iptr, void*, float) { return 0; }
+static int nAuto[3], nUpdate; static float lastAuto[3];
+static iptr hostCb(AEffect*, i32 op, i32 index, iptr, void*, float opt)
+{
+    if (op == 0 && index >= 37 && index <= 39) { nAuto[index - 37]++; lastAuto[index - 37] = opt; }
+    if (op == 42) nUpdate++;
+    return 0;
+}
 
 int main(int argc, char** argv)
 {
@@ -57,6 +63,11 @@ int main(int argc, char** argv)
         if (lg) fprintf(lg, "%ld %f %f %f\n", p, fx->getParameter(fx, 37), fx->getParameter(fx, 38), fx->getParameter(fx, 39));
     }
     if (lg) fclose(lg);
+    if (getenv("MG_HOSTLOG"))
+    {
+        FILE* hl = fopen(getenv("MG_HOSTLOG"), "w");
+        fprintf(hl, "%d %d %d %d %f %f\n", nAuto[0], nAuto[1], nAuto[2], nUpdate, lastAuto[0], lastAuto[1]); fclose(hl);
+    }
     f = fopen(argv[3], "wb"); fwrite(out.data(), 4, out.size(), f); fclose(f);
     char buf[64];
     // display strings as the host would show them
