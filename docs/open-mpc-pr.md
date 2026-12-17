@@ -20,4 +20,4 @@ Naming and branding: the name and skin art are original (MetalGuy logo, generic 
 - [x] `style` is `multi-fx`; 8 tags from `catalog/tags.json`
 - [x] One entry, screenshot pinned to a commit
 
-SHA-256 of `MetalGuy-1.2.0-mpc-sdk.zip` (the release asset): `0dbcc0d4ae2618601d5bd6920968fbcafefe84d279bf5801961b565eaefa4e7d`
+SHA-256 of `MetalGuy-1.2.0-mpc-sdk.zip` (the release asset): `cb39b720ab78cb3025b7a6f4295e8a0a379b616cb064cb1756b49d4ff1302928`
