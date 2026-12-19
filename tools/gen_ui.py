@@ -171,6 +171,7 @@ def build():
     for i, n in enumerate(('dirty', 'clean')):
         amp.append(button(f"tone {n}", f"tone_{n}", (48, 22 + 78 * i, 300, 64), P['TONE'], i, 2))
     amp.append(button('cut', 'tog_cut', (88, 22 + 78 * 2, 220, 64), P['CUT']))
+    amp.append(button('boost', 'tog_boost', (88, 22 + 78 * 3, 220, 64), P['BOOST']))
     for i, (n, pa) in enumerate((('chorus', 'RAD'), ('time', 'DLY'), ('space', 'REV'))):
         amp.append(button(f"top {n}", f"top_{n}", (1042, 22 + 78 * i, 200, 64), P[pa]))
     amp.append(button('foot clean', 'foot_clean', (110, 412, 170, 170), P['TONE'], 1, 2))

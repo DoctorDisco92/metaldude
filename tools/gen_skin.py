@@ -432,6 +432,7 @@ def build(outdir):
             save(stamped(txt, (200, 64), fs=fs, spacing=5, on=on), outdir, f'{key}_{"on" if on else "off"}.png')
     for on in (False, True):
         save(stamped('CUT', (220, 64), fs=40, spacing=6, on=on), outdir, f'tog_cut_{"on" if on else "off"}.png')
+        save(stamped('BOOST', (220, 64), fs=34, spacing=5, on=on), outdir, f'tog_boost_{"on" if on else "off"}.png')
     # small stamped switch segments for the pedal faces (3-way 64 px, 2-way 96 px, 46 px high)
     for key, txt, w, fs, sp in (('pre', 'PRE', 64, 20, 2), ('off', 'OFF', 64, 20, 2), ('post', 'POST', 64, 17, 1),
                                 ('classic', 'CLASSIC', 96, 16, 1), ('lowb', 'LOW BOOST', 96, 12, 0),
