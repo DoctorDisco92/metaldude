@@ -1,6 +1,6 @@
 // Tiny VST2 host for offline testing: loads the plugin through its real
 // VSTPluginMain entry point and drives it in MPC-sized blocks.
-//   host lib.so in.f32 out.f32 sr [-b block] [-l] [-p log.txt] [-t note,cents,strobe idx] [idx=value ...]
+//   host lib.so in.f32 out.f32 sr [-b block] [-l] [-p log.txt] [-t frame idx] [idx=value ...]
 // in.f32  : mono float32 (fed to both channels, or left only with -l)
 // out.f32 : stereo interleaved float32
 // idx=value are normalised (0..1) parameter values; "prog=N" selects a program.
@@ -11,7 +11,7 @@
 #include <string.h>
 #include <vector>
 
-static int nAuto[3], nUpdate, nOther, tIdx[3] = { 7, 8, 9 }; static float lastAuto[3];
+static int nAuto[3], nUpdate, nOther, tIdx[3] = { 6, -1, -1 }; static float lastAuto[3];
 static iptr hostCb(AEffect*, i32 op, i32 index, iptr, void*, float opt)
 {
     for (int k = 0; k < 3; ++k) if (op == 0 && index == tIdx[k]) { nAuto[k]++; lastAuto[k] = opt; }
@@ -38,7 +38,7 @@ int main(int argc, char** argv)
         if (!strcmp(argv[i], "-b")) block = atoi(argv[++i]);
         else if (!strcmp(argv[i], "-l")) leftOnly = true;
         else if (!strcmp(argv[i], "-p")) plog = argv[++i];
-        else if (!strcmp(argv[i], "-t")) sscanf(argv[++i], "%d,%d,%d", &tIdx[0], &tIdx[1], &tIdx[2]);
+        else if (!strcmp(argv[i], "-t")) sscanf(argv[++i], "%d", &tIdx[0]);
         else if (!strncmp(argv[i], "prog=", 5)) prog = atoi(argv[i] + 5);
         else { int idx; float v; if (sscanf(argv[i], "%d=%f", &idx, &v) == 2) sets.push_back({ idx, v }); }
     }

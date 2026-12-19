@@ -1,12 +1,13 @@
 // MetalGuy - Rockman-style amps, drive pedal, octaver, gate, chorus, delay and
-// strobe tuner as a native VST2 insert effect for Akai MPC standalone.
+// reverb as a native VST2 insert effect for Akai MPC standalone, with an animated
+// character on the AMP page (clean: headphones, dirty: headbanging).
 //
 // The file is self-contained and freestanding: it needs no libc, libm or
 // libstdc++, so the same source builds for ARM (32 and 64 bit) with a plain
 // clang + lld cross toolchain and loads on any MPC OS regardless of glibc.
 //
 // Signal path (mono core, stereo from the chorus onwards):
-//   in -> input gain -> Hi-Z comp -> [tuner tap] -> gate (keyed from the guitar,
+//   in -> input gain -> Hi-Z comp -> gate (keyed from the guitar,
 //      1.5 ms look-ahead, own threshold per amp) -> compressor -> octaver
 //      -> Fluff Drive style pedal -> amp (4x oversampled gain stages, per-amp
 //      bass/mid/treble, power amp) -> speaker cab -> RAD chorus -> Halo delay
@@ -674,132 +675,6 @@ struct Halo
 };
 
 // ===========================================================================
-// Strobe tuner. Coarse pitch from YIN picks the note; the fine reading
-// comes from demodulating against the target note and watching the phase
-// drift, exactly what a strobe disc does optically (sub-cent accuracy).
-// ===========================================================================
-struct Tuner
-{
-    BQ lp; float buf[1024]; int w, filled, since, dcount; float dsr;
-    bool haveRef; int cur, cand, candN; float refHz, ph, zi, zq, zi2, zq2, pI, pQ, num, den, psi, aLp, aAvg;
-    int note; float cents, strobe, coarse; bool voiced;
-
-    void prepare(float sr)
-    {
-        lp.init(); lp.c = bqLP(1400.f, 0.7071f, sr);
-        for (int i = 0; i < 1024; ++i) buf[i] = 0.f;
-        w = filled = since = dcount = 0; dsr = sr * 0.25f;
-        haveRef = false; cur = 0; cand = 0; candN = 0; refHz = 0.f; ph = 0.f;
-        zi = zq = zi2 = zq2 = pI = pQ = num = den = psi = 0.f;
-        aAvg = 1.f / (0.30f * dsr);
-        note = 0; cents = 0.f; strobe = 0.5f; coarse = 0.f; voiced = false;
-    }
-    inline float at(int i) const { return buf[(w - filled + i) & 1023]; }
-
-    void clearDemod() { zi = zq = zi2 = zq2 = pI = pQ = num = den = psi = 0.f; ph = 0.f; }
-
-    inline void push(float x)
-    {
-        const float f = lp.run(x);
-        if ((++dcount & 3) != 0) return;
-        buf[w] = f; w = (w + 1) & 1023; if (filled < 1024) ++filled;
-        if (haveRef) demod(f);
-        if (++since >= 512) { since = 0; if (filled >= 812) analyse(); }
-    }
-
-    void demod(float x)
-    {
-        ph += refHz / dsr; if (ph >= 1.f) ph -= 1.f;
-        const float I = x * cos2pi(ph), Q = -x * sin2pi(ph);
-        zi += aLp * (I - zi);   zq += aLp * (Q - zq);
-        zi2 += aLp * (zi - zi2); zq2 += aLp * (zq - zq2);
-        const float cross = pI * zq2 - pQ * zi2, dot = zi2 * zi2 + zq2 * zq2;
-        pI = zi2; pQ = zq2;
-        num += aAvg * (cross - num); den += aAvg * (dot - den);
-        if (den > 1e-12f)
-        {
-            const float dth = num / den;
-            psi += dth;
-            if (psi > kPi2 * 64.f) psi -= kPi2 * 64.f;
-            if (psi < -kPi2 * 64.f) psi += kPi2 * 64.f;
-        }
-    }
-
-    void analyse()
-    {
-        const int W = 512, TM = 300, start = filled - (W + TM);
-        float mean = 0.f; for (int i = 0; i < W; ++i) mean += at(start + i); mean *= (1.f / 512.f);
-        float en = 0.f; for (int i = 0; i < W; ++i) { const float v = at(start + i) - mean; en += v * v; }
-        en = sqrt_(en * (1.f / 512.f));
-        if (en < 0.0001f) { lost(); return; }
-        static float dif[304];
-        for (int tau = 1; tau <= TM; ++tau)
-        {
-            float s = 0.f;
-            for (int i = 0; i < W; ++i) { const float d = at(start + i) - at(start + i + tau); s += d * d; }
-            dif[tau] = s;
-        }
-        float run = 0.f; dif[0] = 1.f;
-        for (int tau = 1; tau <= TM; ++tau) { run += dif[tau]; dif[tau] = run > 0.f ? dif[tau] * (float)tau / run : 1.f; }
-        const int tmin = (int)(dsr / 1100.f); int best = -1;
-        for (int tau = tmin; tau < TM; ++tau)
-            if (dif[tau] < 0.15f) { while (tau + 1 < TM && dif[tau + 1] < dif[tau]) ++tau; best = tau; break; }
-        if (best < 0)
-        {
-            float mv = 1.f;
-            for (int tau = tmin; tau < TM; ++tau) if (dif[tau] < mv) { mv = dif[tau]; best = tau; }
-            if (best < 0 || mv > 0.35f) { lost(); return; }
-        }
-        float bt = (float)best;
-        if (best > 1 && best + 1 < TM)
-        {
-            const float s0 = dif[best - 1], s1 = dif[best], s2 = dif[best + 1];
-            const float dn = 2.f * (2.f * s1 - s2 - s0);
-            if (fabs_(dn) > 1e-9f) bt += (s2 - s0) / dn;
-        }
-        if (bt <= 1.f) { lost(); return; }
-        const float f0 = dsr / bt;
-        if (f0 < 36.f || f0 > 1300.f) { lost(); return; }
-        const float midi = 69.f + 12.f * log2_(f0 * (1.f / 440.f));
-        int nearest = (int)(midi + 0.5f);
-        coarse = (midi - (float)nearest) * 100.f; voiced = true;
-
-        if (!haveRef) { selectNote(nearest); }
-        else if (nearest != cur)
-        {
-            if (nearest == cand) { if (++candN >= 2) selectNote(nearest); } else { cand = nearest; candN = 1; }
-        }
-        else candN = 0;
-
-        float c = coarse;
-        if (nearest == cur && den > 1e-9f)
-        {
-            const float dth = num / den;
-            const float df = dth * dsr * 0.15915494f;
-            const float r = df / refHz;
-            const float fine = 1731.234f * (r - 0.5f * r * r + 0.3333f * r * r * r);
-            if (fabs_(fine) < 45.f) c = fine;
-        }
-        cents = clampf(c, -50.f, 50.f);
-        int nn = ((cur % 12) + 12) % 12; note = nn + 1;
-        float t = psi * 0.15915494f * 4.f; t -= (float)(int)t; if (t < 0.f) t += 1.f;
-        strobe = t;
-    }
-    void selectNote(int midiNote)
-    {
-        cur = midiNote; cand = midiNote; candN = 0; haveRef = true;
-        refHz = 440.f * exp2_((float)(midiNote - 69) * 0.08333333f);
-        const float bw = 0.02f * refHz < 4.f ? 4.f : 0.02f * refHz;
-        const float w = kPi2 * bw / dsr; aLp = w / (1.f + w);
-        clearDemod();
-    }
-    void lost()
-    {
-        voiced = false; note = 0; cents = 0.f; strobe = 0.5f; haveRef = false; cur = 0; clearDemod();
-    }
-};
-
-// ===========================================================================
 // Reverb in the spirit of the Keeley Nocturne: three algorithms (NOCTURNE,
 // PLATE, SPRING) with Mix, Decay, Tone and Mod, plus the pedal's alternate
 // functions as their own controls: a high-pass on the reverb input and a
@@ -929,7 +804,7 @@ struct Reverb
 enum Param
 {
     P_TONE, P_RAD, P_RADMIX, P_RADRATE, P_RADDEPTH,
-    P_GATE, P_TUNER, P_NOTE, P_CENTS, P_STROBE,
+    P_GATE, P_FRAME,
     P_AMP, P_CAB, P_INGAIN, P_HIZ, P_HIZAMT,
     // the knobs of the selected amp (what the screen and the Q-Links show); each amp keeps its own copy below
     P_DRIVE, P_BASS, P_MID, P_TREB, P_VOL, P_GTHR,
@@ -954,7 +829,9 @@ struct ParamSpec { const char* name; const char* unit; int kind; float lo, hi, d
 const char* const kToneN[]  = { "DIRTY", "CLEAN" };
 const char* const kRModeN[] = { "NOCTURNE", "PLATE", "SPRING" };
 const char* const kOModeN[] = { "POLY", "ORANGE" };
-const char* const kNoteN[]  = { "--", "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+// Picture shown in the middle of the AMP page: 0 = blank (the static pose of the selected amp shows),
+// 1..8 = DIRTY frames, 9..14 = CLEAN frames. The plugin steps it by itself (see Engine::process).
+const char* const kFrameN[] = { "-", "D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "C1", "C2", "C3", "C4", "C5", "C6" };
 const char* const kMidPosN[] = { "PRE", "OFF", "POST" };
 const char* const kLowBN[]  = { "CLASSIC", "LOW BOOST" };
 const char* const kVoltN[]  = { "9V", "18V" };
@@ -967,10 +844,7 @@ const ParamSpec kSpec[P_COUNT] = {
     { "Rad Rate", "Hz", K_FLOAT, 0.1f, 3.f, 0.65f, 0, 0, 2 },
     { "Rad Depth", "%", K_FLOAT, 0, 100, 55, 0, 0, 0 },
     { "Gate", "", K_BOOL, 0, 1, 1, 0, 0, 0 },
-    { "Tuner", "", K_BOOL, 0, 1, 0, 0, 0, 0 },
-    { "Note", "", K_CHOICE, 0, 12, 0, 13, kNoteN, 0 },
-    { "Cents", "ct", K_FLOAT, -50, 50, 0, 0, 0, 1 },
-    { "Strobe", "", K_FLOAT, 0, 1, 0, 0, 0, 2 },
+    { "Animation", "", K_CHOICE, 0, 14, 0, 15, kFrameN, 0 },
     { "Amp", "", K_BOOL, 0, 1, 1, 0, 0, 0 },
     { "Cab", "", K_BOOL, 0, 1, 1, 0, 0, 0 },
     { "In Gain", "dB", K_FLOAT, 0, 30, 0, 0, 0, 1 },
@@ -1083,9 +957,9 @@ struct Engine
     float sr; int monoMode;           // 0 sum, 1 left, 2 right
     int program; bool ready;
 
-    Gate gate; Comp comp; Octaver oct; Fluff fluff; Amp amp; Chorus chorus; Halo halo; Reverb rev; Tuner tuner;
-    Smooth level, mute, radOn; BQ dcL, dcR;
-    float cTone, cBass, cMid, cTreb, cHiz, tl, tunerDb; bool tunerOn;
+    Gate gate; Comp comp; Octaver oct; Fluff fluff; Amp amp; Chorus chorus; Halo halo; Reverb rev;
+    Smooth level, radOn; BQ dcL, dcR;
+    float cTone, cBass, cMid, cTreb, cHiz, animAcc; int animF;
     BQ hizPk, hizS1; Smooth inGain, hizGain;
 
     // The selected amp's knobs are mirrored into P_DRIVE..P_GTHR so one fixed set of controls and Q-Links edits whichever amp is on.
@@ -1113,11 +987,11 @@ struct Engine
     {
         sr = rate < 8000.f ? 44100.f : rate; monoMode = 0;
         gate.prepare(sr); comp.prepare(sr); oct.prepare(sr); fluff.init(sr); amp.prepare(sr);
-        chorus.prepare(sr); halo.prepare(sr); rev.prepare(sr); tuner.prepare(sr);
-        level.init(1.f, 15.f, sr); mute.init(1.f, 10.f, sr); radOn.init(0.f, 15.f, sr);
+        chorus.prepare(sr); halo.prepare(sr); rev.prepare(sr);
+        level.init(1.f, 15.f, sr); radOn.init(0.f, 15.f, sr);
         dcL.init(); dcR.init(); dcL.c = bqHP(18.f, 0.7f, sr); dcR.c = dcL.c;
         hizPk.init(); hizS1.init(); inGain.init(1.f, 15.f, sr); hizGain.init(1.f, 15.f, sr);
-        cTone = cBass = cMid = cTreb = cHiz = -1.f; tl = 0.f; tunerDb = -120.f; tunerOn = false; ready = true;
+        cTone = cBass = cMid = cTreb = cHiz = -1.f; animAcc = 0.f; animF = 0; ready = true;
     }
 
     float P(int i) const { return plainOf(i, pv[i]); }
@@ -1155,8 +1029,6 @@ struct Engine
         level.t = dB2g(P(ci + 4));
         const bool gateOn = P(P_GATE) > 0.5f;
         const float gthr = dB2g(P(ci + 5));                      // this amp's gate threshold, keyed from the guitar input
-        tunerOn = P(P_TUNER) > 0.5f;
-        mute.t = tunerOn ? 0.f : 1.f;
         fluff.on.t = P(P_BOOST) > 0.5f ? 1.f : 0.f;
         amp.ampM.t = P(P_AMP) > 0.5f ? 1.f : 0.f; amp.cabM.t = P(P_CAB) > 0.5f ? 1.f : 0.f;
         const bool octOn = P(P_OCT) > 0.5f;
@@ -1185,7 +1057,6 @@ struct Engine
             float x = monoMode == 1 ? inL[i] : (monoMode == 2 ? inR[i] : 0.5f * (inL[i] + inR[i]));
             x *= inGain.tick();
             if (hizOn) x = hizS1.run(hizPk.run(x));
-            tuner.push(x); tl += 0.0005f * (x * x - tl);
             x = gate.run(x, gateOn, gthr) * hizGain.tick();
             x = comp.run(x);
             if (oct.active() || octOn) x = oct.run(x, omode);
@@ -1195,7 +1066,7 @@ struct Engine
             chorus.run(y, L, R, radRate, radDepth, sr, radMix);
             halo.run(L, R, dlyOn, dTime, dFb, dHalo, dMix, sr);
             rev.run(L, R, revOn, rMode, rMix, rDecay, rTone, rMod, rHpf, rPre);
-            const float g = level.tick() * mute.tick();
+            const float g = level.tick();
             L = dcL.run(L) * g; R = dcR.run(R) * g;
             L = soft(L); R = soft(R);
             if (!(L == L) || !(R == R)) bad = true;
@@ -1207,15 +1078,13 @@ struct Engine
             for (int i = 0; i < n; ++i) { outL[i] = 0.f; outR[i] = 0.f; }
         }
 
-        tunerDb = tl > 1e-12f ? 3.0103f * log2_(tl) : -120.f;
-        // --- tuner read-outs -------------------------------------------
-        if (tunerOn)
+        // --- the character on the AMP page: CLEAN has 6 frames at 6 fps, DIRTY 8 frames at 8 fps ---
         {
-            pv[P_NOTE] = (float)tuner.note / 12.f;
-            pv[P_CENTS] = (tuner.cents + 50.f) * 0.01f;
-            pv[P_STROBE] = tuner.strobe;
+            const int nf = tone == 0 ? 8 : 6; const float per = sr / (float)nf;
+            animAcc += (float)n; while (animAcc >= per) { animAcc -= per; ++animF; }
+            animF %= nf;
+            pv[P_FRAME] = (float)(1 + (tone == 0 ? 0 : 8) + animF) / 14.f;
         }
-        else { pv[P_NOTE] = 0.f; pv[P_CENTS] = 0.5f; pv[P_STROBE] = 0.5f; }
     }
 
     static inline float soft(float x)
@@ -1235,7 +1104,7 @@ const char* const kProgName[kNumPrograms] = { "DIRTY", "DIRTY CUT", "CLEAN", "OC
 
 void loadProgram(Engine& e, int idx)
 {
-    float keepNote = e.pv[P_NOTE], keepC = e.pv[P_CENTS], keepS = e.pv[P_STROBE];
+    const float keepFrame = e.pv[P_FRAME];
     e.applyDefaults();
     auto S = [&](int p, float plain) { e.pv[p] = normOf(p, plain); };
     switch (idx)
@@ -1247,7 +1116,7 @@ void loadProgram(Engine& e, int idx)
         case 3: S(P_TONE, 0); S(P_CUT, 1); S(P_OCT, 1); S(P_OMODE, 0); S(P_OCT1, 65); S(P_OCTUP, 25); S(P_BOOST, 1); break;
     }
     e.syncShared();
-    e.pv[P_NOTE] = keepNote; e.pv[P_CENTS] = keepC; e.pv[P_STROBE] = keepS;
+    e.pv[P_FRAME] = keepFrame;
     e.program = idx;
 }
 
@@ -1262,51 +1131,24 @@ void paramDisplay(Engine& e, int i, char* out)
     {
         cpy(out, s.names[(int)p], 24); return;
     }
-    if (i == P_CENTS)
-    {
-        // Held to 8 characters, the classic VST2 limit. While the tuner is on but hears no pitch, it shows
-        // the input level instead, so you can see whether the plugin is getting your guitar at all.
-        if (!e.tunerOn) { cpy(out, "OFF", 24); return; }
-        if ((int)plainOf(P_NOTE, e.pv[P_NOTE]) == 0)
-        {
-            if (e.tunerDb < -80.f) { cpy(out, "no sig", 24); return; }
-            char t[16]; fmtNum(t, e.tunerDb, 0, 0); cpy(out, t, 24); cat(out, " dB", 24); return;
-        }
-    }
     if (i == P_ORGATE && e.pv[i] < 0.005f) { cpy(out, "OFF", 24); return; }
-    char t[16]; fmtNum(t, p, s.dec, i == P_CENTS ? 1 : 0); cpy(out, t, 24);
+    char t[16]; fmtNum(t, p, s.dec, 0); cpy(out, t, 24);
     if (s.unit[0]) { cat(out, " ", 24); cat(out, s.unit, 24); }
 }
 
-struct Instance { AEffect fx; Engine eng; bool used; HostCallback host; int wait, textWait; float sent[3]; char lastText[2][24]; bool syncPending; };
+struct Instance { AEffect fx; Engine eng; bool used; HostCallback host; float sentFrame; bool syncPending; };
 
-// MPC only redraws a control when the plugin reports it. While the tuner runs,
-// send the read-outs that moved (~25 Hz) and ask for a text redraw when the note
-// or cents text changed (~10 Hz at most). Called from the audio callback, after process.
-void reportTuner(AEffect* a, i32 n)
+// MPC only redraws a control when the plugin reports it, so when the picture moves to its next
+// frame the plugin says so (at most 8 times a second). Called from the audio callback, after process.
+void reportAnim(AEffect* a)
 {
     Instance& in = *(Instance*)a->object; Engine& e = in.eng;
     if (!in.host) return;
-    if (in.textWait > 0) in.textWait -= n;
-    in.wait -= n; if (in.wait > 0) return;
-    in.wait = (int)(e.sr * 0.04f);
-    bool text = false;
-    for (int k = 0; k < 2; ++k)                                   // the two text read-outs: note, cents / level
-    {
-        char t[24]; paramDisplay(e, P_NOTE + k, t);
-        bool same = true; for (int j = 0; j < 24; ++j) { if (t[j] != in.lastText[k][j]) { same = false; break; } if (!t[j]) break; }
-        if (same || in.textWait > 0) continue;
-        for (int j = 0; j < 24; ++j) in.lastText[k][j] = t[j];
-        text = true;
-    }
-    for (int k = 0; k < 3; ++k)
-    {
-        const int i = P_NOTE + k; const float v = e.pv[i];
-        if (fabs_(v - in.sent[k]) < (k == 1 ? 0.004f : 0.002f)) continue;
-        in.sent[k] = v;
-        in.host(a, 0 /* audioMasterAutomate */, i, 0, 0, v);
-    }
-    if (text) { in.textWait = (int)(e.sr * 0.1f); in.host(a, 42 /* audioMasterUpdateDisplay */, 0, 0, 0, 0.f); }
+    const float v = e.pv[P_FRAME];
+    if (fabs_(v - in.sentFrame) < 0.001f) return;
+    in.sentFrame = v;
+    in.host(a, 0 /* audioMasterAutomate */, P_FRAME, 0, 0, v);
+    in.host(a, 42 /* audioMasterUpdateDisplay */, 0, 0, 0, 0.f);
 }
 Instance g_pool[4];
 
@@ -1317,7 +1159,7 @@ void procRep(AEffect* a, float** in, float** out, i32 n)
     Engine& e = E(a); if (!e.ready) return;
     const float* il = in[0]; const float* ir = in[1] ? in[1] : in[0];
     e.process(il, ir, out[0], out[1], n);
-    reportTuner(a, n);
+    reportAnim(a);
     Instance& inst = *(Instance*)a->object;
     if (inst.syncPending && inst.host)      // another amp was selected: tell the host the shared knobs changed
     {
@@ -1371,7 +1213,7 @@ iptr dispatch(AEffect* a, i32 op, i32 index, iptr value, void* ptr, float opt)
         case effGetEffectName: cpy(s, "MetalGuy", 32); return 1;
         case effGetProductString: cpy(s, "MetalGuy", 32); return 1;
         case effGetVendorString: cpy(s, "Doctor Disco", 64); return 1;
-        case effGetVendorVersion: return 1400;
+        case effGetVendorVersion: return 1500;
         case effGetTailSize: return 0;
         case effGetVstVersion: return 2400;
         case effStartProcess: case effStopProcess: return 0;
@@ -1395,14 +1237,13 @@ MD_EXPORT AEffect* VSTPluginMain(HostCallback cb)
     e.applyDefaults(); loadProgram(e, 0);
     e.prepare(44100.f);
 
-    paramDisplay(e, P_NOTE, inst->lastText[0]); paramDisplay(e, P_CENTS, inst->lastText[1]);
-    inst->host = cb; inst->wait = inst->textWait = 0; inst->sent[0] = 0.f; inst->sent[1] = 0.5f; inst->sent[2] = 0.5f;
+    inst->host = cb; inst->sentFrame = -1.f;
     AEffect& f = inst->fx;
     f.magic = kEffectMagic; f.dispatcher = dispatch; f.process = procAcc;
     f.setParameter = setParam; f.getParameter = getParam;
     f.numPrograms = kNumPrograms; f.numParams = P_COUNT; f.numInputs = 2; f.numOutputs = 2;
     f.flags = effFlagsCanReplacing; f.initialDelay = e.gate.lookN;
-    f.object = inst; f.uniqueID = 0x44644d67; f.version = 1400;
+    f.object = inst; f.uniqueID = 0x44644d67; f.version = 1500;
     f.processReplacing = procRep; f.processDoubleReplacing = 0;
     return &f;
 }

@@ -25,10 +25,10 @@ def image(name, file, rect):
     return comp(name, 'Image', {"version": 2, "imageType": "Regular", "colour": "0", "image": file}, rect, show='Show')
 
 
-def button(name, stem, rect, param, idx=1, n=1):
-    return comp(name, 'Button', {"version": 2, "onImage": f"{stem}_on.png", "offImage": f"{stem}_off.png",
+def button(name, stem, rect, param, idx=1, n=1, on=None, off=None, hw=True):
+    return comp(name, 'Button', {"version": 2, "onImage": on or f"{stem}_on.png", "offImage": off or f"{stem}_off.png",
                                   "buttonId": idx, "numButtonsInGroup": n, "handleName": "Data",
-                                  "gestureBehaviour": "Instant"}, rect, remap=param, hw=True)
+                                  "gestureBehaviour": "Instant"}, rect, remap=param, hw=hw)
 
 
 def knob(name, param, col, row):
@@ -123,7 +123,7 @@ def compact_def(defs):
 
 def build():
     bg = lambda: image('bg', 'dark.png', (0, 0, 1280, 628))
-    # ---- AMP (the pedal face, with the strobe tuner in the middle)
+    # ---- AMP (the pedal face, with the animated character in the middle)
     amp = [image('panel', 'panel.png', (0, 0, 1280, 628))]
     for i, n in enumerate(('dirty', 'clean')):
         amp.append(button(f"tone {n}", f"tone_{n}", (48, 22 + 78 * i, 300, 64), P['TONE'], i, 2))
@@ -133,15 +133,16 @@ def build():
         amp.append(button(f"top {n}", f"top_{n}", (1042, 22 + 78 * i, 200, 64), P[pa]))
     amp.append(button('foot clean', 'foot_clean', (110, 412, 170, 170), P['TONE'], 1, 2))
     amp.append(button('foot dirty', 'foot_dirty', (1000, 412, 170, 170), P['TONE'], 0, 2))
-    amp += [image('strobe frame', 'strobe_bg.png', (370, 24, 650, 186)),
-            comp('strobe', 'Plotter', {"version": 1, "backgroundColour": "ff05080a", "lineColourStart": "ff4ef08c", "lineColourEnd": "ff4ef08c",
-                                        "horizLineGradient": False, "lineWidth": 3.0, "fillColourStart": "004ef08c", "fillColourEnd": "004ef08c",
-                                        "horizFillGradient": False, "fillZero": 0.0, "dataHandle": "Data", "dataMin": 0.0, "dataMax": 1.0,
-                                        "drawHistory": True, "historyDirection": "Left", "historyColour1": "ff1d6b41", "historyColour2": "ff08120d",
-                                        "historyTime": 3.0, "historySkipFrames": 2}, (380, 34, 630, 166), remap=P['STROBE'], show='Show'),
-            value_label('note', P['NOTE'], (370, 214, 200, 110), 90.0, 'Bold', 'ffefe9e1'),
-            value_label('cents', P['CENTS'], (570, 244, 210, 54), 38.0, 'SemiBold', 'ff9ad9a8'),
-            button('tuner', 'tog_tuner', (792, 238, 220, 64), P['TUNER'])]
+    # The window in the middle: a bezel, then the static pose of the selected amp (follows the Tone parameter, which the player
+    # sets), then the animation frames on top (the plugin steps the Animation parameter, 0 = blank so only the pose shows).
+    amp.append(image('screen frame', 'screen_bg.png', (370, 24, 650, 296)))
+    fx, fy, fw, fh = 380, 34, 630, 276
+    for i, n in enumerate(('dirty', 'clean')):
+        amp.append(button(f"pose {n}", f"fig_{n}", (fx, fy, fw, fh), P['TONE'], i, 2, on=f"fig_{n}_0.png", off='anim_blank.png', hw=False))
+    for amp_name, first, count in (('dirty', 1, 8), ('clean', 9, 6)):
+        for k in range(count):
+            amp.append(button(f"frame {amp_name[0]}{k}", '', (fx, fy, fw, fh), P['FRAME'], first + k, 15,
+                              on=f"fig_{amp_name}_{k}.png", off='anim_blank.png', hw=False))
 
     # ---- TONE + FX.  Rows 0 and 1 edit the selected amp: the plugin keeps a separate set of values per amp and shows them here.
     tone = [bg(), header('hdr', 'TONE + FX  /  AMP KNOBS ARE FOR THE SELECTED AMP - RAD - DELAY - REVERB')]

@@ -17,7 +17,7 @@ def run(x, params=None, sr=SR, block=128, left_only=False, prog=None, log=False,
     d = tempfile.mkdtemp()
     fi, fo, fl = (os.path.join(d, n) for n in ('i', 'o', 'l'))
     np.asarray(x, np.float32).tofile(fi)
-    args = [HOST, lib, fi, fo, str(sr), '-b', str(block), '-t', '%d,%d,%d' % (P['NOTE'], P['CENTS'], P['STROBE'])]
+    args = [HOST, lib, fi, fo, str(sr), '-b', str(block), '-t', '%d' % P['FRAME']]
     if left_only: args.append('-l')
     if log: args += ['-p', fl]
     if prog is not None: args.append('prog=%d' % prog)

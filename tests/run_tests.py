@@ -46,71 +46,31 @@ g_on, _ = run(xs, dict(TONE=0.0, GATE=1.0, GTHR=0.4)); g_off, _ = run(xs, dict(T
 check('gate: a soft played note (-37 dB) stays open at a -50 dB threshold, however much gain the amp adds',
       abs(rms_db(g_on[SR + 4000:SR + 30000]) - rms_db(g_off[SR + 4000:SR + 30000])) < 0.5)
 
-# ---------------------------------------------------------------- tuner
-def tune(f, cents, harm=(1, .6, .4, .3), dur=3.0, sr=SR, left=False):
-    ff = f * 2 ** (cents / 1200)
-    xx = tone(ff, dur, amp=0.3, harm=harm, sr=sr)
-    l, r, lg = run(xx, dict(TUNER=1.0), sr=sr, log=True, left_only=left)
-    tail = lg[lg[:, 0] > 2.0 * sr]
-    return (np.mean(tail[:, 2]) * 100 - 50), np.round(np.mean(tail[:, 1]) * 12), lg
-NOTES = [('E2', 82.407, 5), ('A2', 110.0, 10), ('D3', 146.83, 3), ('G3', 196.0, 8), ('B3', 246.94, 12), ('E4', 329.63, 5)]
-worst = 0.0; allok = True
-for nm, f, idx in NOTES:
-    for c in (-30, -10, -3, 0, 4, 12, 30):
-        got, nn, _ = tune(f, c)
-        err = abs(got - c); worst = max(worst, err)
-        if nn != idx: allok = False; print('   wrong note', nm, c, nn)
-check('tuner: correct note name on all strings/offsets', allok)
-check('tuner: cents accuracy <= 1.0 ct (sines, +/-30 ct)', worst <= 1.0, f'worst {worst:.2f} ct')
-got, nn, _ = tune(110.0, 7, harm=(0.35, 1.0, 0.7, 0.5))               # weak fundamental
-check('tuner: weak-fundamental signal', abs(got - 7) < 2.0 and nn == 10, f'{got:+.1f} ct')
-pk = pluck(110, 3.0, seed=2, amp=0.4); ps = np.interp(np.arange(0, len(pk) - 1, 2 ** (6 / 1200)), np.arange(len(pk)), pk).astype(np.float32)
-l, r, lg = run(ps, dict(TUNER=1.0), log=True); tail = lg[(lg[:, 0] > 0.8 * SR) & (lg[:, 0] < 2.2 * SR)]
-check('tuner: plucked string +6 ct', abs(np.mean(tail[:, 2]) * 100 - 50 - 6) < 2.5, f'{np.mean(tail[:,2])*100-50:+.1f} ct')
-l, r, lg = run(np.zeros(SR * 2, np.float32), dict(TUNER=1.0), log=True)
-check('tuner: silence shows no note', np.all(lg[:, 1] == 0))
-got48, nn48, _ = tune(196.0, 9, sr=48000)
-check('tuner: 48 kHz', abs(got48 - 9) <= 1.0 and nn48 == 8, f'{got48:+.2f} ct')
-gotL, nnL, _ = tune(110.0, -8, left=True)
-check('tuner: left-only (mono jack) input', abs(gotL + 8) <= 1.0, f'{gotL:+.2f} ct')
-_, _, lg = run(tone(110 * 2 ** (6 / 1200), 4.0), dict(TUNER=1.0), log=True)
-st = lg[lg[:, 0] > 2.0 * SR][:, 3]; d = np.diff(st); d[d < -0.5] += 1; d[d > 0.5] -= 1
-_, _, lg2 = run(tone(110 * 2 ** (-6 / 1200), 4.0), dict(TUNER=1.0), log=True)
-st2 = lg2[lg2[:, 0] > 2.0 * SR][:, 3]; d2 = np.diff(st2); d2[d2 < -0.5] += 1; d2[d2 > 0.5] -= 1
-check('tuner: strobe drifts one way sharp, other way flat', np.sum(d) > 0 > np.sum(d2))
-m, _ = run(tone(110, 1.0), dict(TUNER=1.0)); check('tuner: mutes output while on', rms_db(m[SR // 2:]) < -80)
-
+# ---------------------------------------------------------------- helpers for host notifications / display text
 def host_reports(x, params):
     path = os.path.join(tempfile.mkdtemp(), 'h'); os.environ['MG_HOSTLOG'] = path
     try: run(x, params)
     finally: del os.environ['MG_HOSTLOG']
     return [float(v) for v in open(path).read().split()]
-h_ = host_reports(tone(110 * 2 ** (12 / 1200), 3.0), dict(TUNER=1.0))
-check('tuner: tells the host the note changed', h_[0] >= 1 and round(h_[4] * 12) == 10)
-check('tuner: tells the host the cents changed', h_[1] >= 1 and abs(h_[5] * 100 - 50 - 12) < 3)
-check('tuner: keeps the strobe moving on screen', h_[2] > 10)
-check('tuner: asks the host to redraw the text, rate limited', 1 <= h_[3] <= 35, f'{h_[3]:.0f} in 3 s')
-h_ = host_reports(tone(110, 2.0), dict(TUNER=0.0))
-check('tuner: silent towards the host while off', sum(h_[:4]) == 0)
-
 def displays(x, params):
     path = os.path.join(tempfile.mkdtemp(), 'd'); os.environ['MG_DISPLAY'] = path
     try: run(x, params)
     finally: del os.environ['MG_DISPLAY']
     return {int(k): v for k, v in (l.rstrip('\n').split('|', 1) for l in open(path))}
-d_ = displays(tone(110 * 2 ** (12 / 1200), 3.0), dict(TUNER=1.0))
-check('tuner: Note text reads as the note name (A)', d_[P['NOTE']] == 'A', d_[P['NOTE']])
-check('tuner: Cents text reads as signed cents', d_[P['CENTS']].startswith('+1') and d_[P['CENTS']].endswith('ct'), d_[P['CENTS']])
-d_ = displays(np.zeros(SR * 2, np.float32), dict(TUNER=1.0))
-check('tuner: silence reads "no sig" so a dead input is obvious', d_[P['CENTS']] == 'no sig' and d_[P['NOTE']] == '--', d_[P['CENTS']])
-noise = (np.random.default_rng(5).standard_normal(SR * 2) * 10 ** (-40 / 20)).astype(np.float32)
-d_ = displays(noise, dict(TUNER=1.0, HIZ=0.0))
-check('tuner: unpitched input shows its level in dB (about -40)', d_[P['CENTS']].endswith('dB') and abs(float(d_[P['CENTS']].split()[0]) + 40) < 3, d_[P['CENTS']])
-d_ = displays(tone(110, 1.0), dict(TUNER=0.0))
-check('tuner: shows OFF when off', d_[P['CENTS']] == 'OFF')
-check('tuner: text fits the classic 8 character VST2 limit', all(len(v) <= 8 for k, v in d_.items() if k in (P['NOTE'], P['CENTS'])))
-quiet = tone(110, 3.0, amp=0.0008, harm=(1, .6, .4, .3)); l_, r_, lg_ = run(quiet, dict(TUNER=1.0), log=True)
-check('tuner: still finds the note on a very quiet guitar (-62 dB)', round(np.mean(lg_[lg_[:, 0] > 2 * SR][:, 1]) * 12) == 10)
+
+# ---------------------------------------------------------------- animated character (replaces the tuner)
+for nm, tv, per_s, lo_, hi_ in (('DIRTY', 0.0, 8, 1, 8), ('CLEAN', 1.0, 6, 9, 14)):
+    h_ = host_reports(np.zeros(SR * 3, np.float32), dict(TONE=tv))
+    check(f'animation {nm}: tells the host about every frame ({per_s} fps)', abs(h_[0] - 3 * per_s) <= 3, f'{h_[0]:.0f} frames in 3 s')
+    check(f'animation {nm}: frame stays in the {nm} range', lo_ / 14 - 1e-3 <= h_[4] <= hi_ / 14 + 1e-3, f'{h_[4] * 14:.2f}')
+    check(f'animation {nm}: redraw requests are rate limited', h_[3] <= 3 * per_s + 3, f'{h_[3]:.0f} in 3 s')
+h_ = host_reports(np.zeros(SR, np.float32), dict(TONE=1.0))
+check('animation: picture follows the amp (CLEAN selected -> CLEAN frames)', h_[4] * 14 >= 8.9)
+d_ = displays(np.zeros(SR, np.float32), dict(TONE=0.0))
+check('animation: parameter reads as a frame name', d_[P['FRAME']] in ('D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7', 'D8'), d_[P['FRAME']])
+no_tuner = [k for k in P if k in ('TUNER', 'NOTE', 'CENTS', 'STROBE')]
+check('tuner is gone from the parameter list', not no_tuner)
+y_, _ = run(tone(110, 1.0), dict(TONE=1.0, GATE=0)); check('output is never muted by anything but the amp/volume', rms_db(y_[SR // 2:]) > -60)
 
 # ---------------------------------------------------------------- octaver
 base = dict(TONE=1.0, GATE=0, HIZ=0, AMP=0.0, OCT=1.0, ODIR=0.0, OCT1=0.0, OCTUP=0.0, DRIVE=0.1, OMODE=0.0)  # near-linear
@@ -292,7 +252,7 @@ check('editing another amp\'s copy leaves the knob alone', d_[P['DRIVE']] == '54
 h_ = host_reports(np.zeros(SR, np.float32), dict(TONE=1.0))
 check('selecting another amp tells the host the knobs changed (6 knobs + redraw)', h_[6] >= 6 and h_[3] >= 1, f'{h_[6]:.0f} automates, {h_[3]:.0f} redraws')
 h_ = host_reports(np.zeros(SR, np.float32), dict(TONE=0.0))
-check('no host notifications when nothing changed', h_[6] == 0 and h_[3] == 0)
+check('no knob notifications when nothing changed', h_[6] == 0)
 
 # DIRTY is scooped and heavy; CUT (Revv style) pushes the upper mids / presence and only exists on DIRTY
 def bands(l): return band_db(l, 1500, 4000) - band_db(l, 150, 800), band_db(l, 4000, 9000) - band_db(l, 150, 800)
@@ -370,8 +330,7 @@ for it in range(36):
     elif kind == 1: xx = np.sign(np.sin(2 * np.pi * 330 * np.arange(sr_ * 2) / sr_)).astype(np.float32)
     elif kind == 2: xx = np.full(sr_ * 2, 0.9, np.float32)
     else: xx = pluck(110, 2.0, sr=sr_, seed=it)
-    par = {k: float(rr.uniform(0, 1)) for k in P if k not in ('NOTE', 'CENTS', 'STROBE')}
-    for kbool in ('TUNER',): par[kbool] = float(rr.integers(0, 2))
+    par = {k: float(rr.uniform(0, 1)) for k in P if k != 'FRAME'}
     l, r = run(xx, par, sr=sr_, block=blk, prog=progs[it % 5]); total += 1
     if not (np.isfinite(l).all() and np.isfinite(r).all() and np.abs(l).max() <= 1.0001 and np.abs(r).max() <= 1.0001):
         bad += 1; print('   bad case', it, sr_, blk, kind)

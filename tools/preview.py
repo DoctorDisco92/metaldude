@@ -4,6 +4,9 @@ Usage: preview.py <skin dir> <out dir>"""
 import json, os, sys
 from PIL import Image, ImageDraw, ImageFont
 skin, out = sys.argv[1], sys.argv[2]; os.makedirs(out, exist_ok=True)
+AMP = sys.argv[3] if len(sys.argv) > 3 else 'dirty'      # which amp is selected in the mock-up
+FRAME = int(sys.argv[4]) if len(sys.argv) > 4 else 0       # animation frame of that amp
+ONLY_AMP = len(sys.argv) > 5 and sys.argv[5] == 'amp'
 t = json.load(open(os.path.join(skin, 'TUI.json')))['pageData']
 defs_names = {}
 try:
@@ -25,8 +28,9 @@ for tab in t['tabs']:
         if ty == 'Image': put(dd['image'])
         elif ty == 'Button':
             nm = cdta['name']
-            sel = (nm in ('tone rekt', 'mode poly', 'voice') or nm.startswith('top ') or nm.startswith('foot ') or
-                   nm in ('amp', 'cab', 'hiz', 'gate', 'comp', 'oct', 'boost', 'rad', 'delay', 'reverb'))
+            sel = (nm in ('mode poly', 'voice') or nm.startswith('top ') or nm in ('tone ' + AMP, 'foot ' + AMP, 'frame %s%d' % (AMP[0], FRAME))
+                   or nm in ('amp', 'cab', 'hiz', 'gate', 'comp', 'oct', 'boost', 'rad', 'delay', 'reverb') or (nm == 'cut' and AMP == 'dirty'))
+            if nm.startswith('pose'): sel = False
             put(dd['onImage'] if sel else dd['offImage'])
         elif ty in ('knobWithFocus', 'knobCompact'):
             cx, cy = x + 48, y + 54; d.ellipse((cx - 38, cy - 38, cx + 38, cy + 38), fill='#2a2724', outline='#8a8078', width=3)
@@ -35,9 +39,6 @@ for tab in t['tabs']:
             pass
         elif ty == 'Label' and dd.get('type') == 'Text':
             d.text((x, y + 4), dd['text'], font=font(20), fill='#8a8078')
-        elif ty == 'Label':
-            d.text((x + w // 2, y + h // 2), '--' if cdta['name'] == 'note' else '0 ct', font=font(90 if cdta['name'] == 'note' else 40), fill='#efe9e1', anchor='mm')
-        elif ty == 'Plotter':
-            for k in range(0, w, 40): d.rectangle((x + k, y, x + k + 20, y + h), fill='#0d3b24')
+    if ONLY_AMP and tab['tabName'] != 'AMP': continue
     im.convert('RGB').save(os.path.join(out, f"ui_{tab['tabName'].lower().replace('-', '_')}.png"))
 print('ok')

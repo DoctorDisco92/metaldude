@@ -7,9 +7,7 @@ Freestanding build: no libc, no external dependencies.
 
 `Hi-Z > Gate > Compressor > Octaver > Fluff Drive > Amp > Cab > RAD chorus > Halo delay > Nocturne style reverb`
 
-The strobe tuner taps the signal after the Hi-Z EQ and mutes the output while it is on.
-
-The screen uses three tabs (**AMP** with the tuner, **TONE + FX**, **PEDALS**); a fourth tab does not open on a Key 37.
+The screen uses three tabs (**AMP**, **TONE + FX**, **PEDALS**); a fourth tab does not open on a Key 37.
 
 | Section | What it is |
 |---|---|
@@ -22,11 +20,11 @@ The screen uses three tabs (**AMP** with the tuner, **TONE + FX**, **PEDALS**); 
 | RAD | Rockman style stereo chorus. |
 | Delay | Keeley Halo style dual-voice delay. |
 | Reverb | Keeley Nocturne style with three algorithms: **NOCTURNE** (long, modulated, with distinct echoes), **PLATE** and **SPRING**. Mix, Decay, Tone and Mod, plus the pedal's alternate functions as knobs: input high-pass (HPF) and Pre-Delay. |
-| Tuner | Strobe display on the AMP page. |
+| Screen | The AMP page has an animated character in the middle: a long-haired listener with headphones bobbing slowly when CLEAN is selected, and a headbanger throwing the horns, no headphones, when DIRTY is selected. The two front footswitches select CLEAN and DIRTY. |
 
 ## Install
 
-1. Download `release/MetalGuy-1.4.0.zip` (or `MetalGuy-1.4.0-mpc-sdk.zip`, the single-folder format open-mpc uses) and unzip it.
+1. Download `release/MetalGuy-1.5.0.zip` (or `MetalGuy-1.5.0-mpc-sdk.zip`, the single-folder format open-mpc uses) and unzip it.
 2. Copy the `VST2 Plugins/Doctor Disco - VST - MetalGuy` folder into the `VST2 Plugins` folder on your MPC's storage, following the same layout as your other external plugins.
 3. Restart the MPC and add **MetalGuy** as an insert.
 
@@ -36,9 +34,9 @@ Needs clang + lld. `./build.sh` builds ARM32 and ARM64 `.so` files and a native 
 
 ## Honest status
 
-- Run on an MPC Key 37 (1.3.0 tested; 1.4.0 is a test build). No other models have been tried. The DSP also has automated checks (see `tests/run_tests.py`) in a native test host.
+- Run on an MPC Key 37 (1.3.0 tested; 1.5.0 is a test build). No other models have been tried. The DSP also has automated checks (see `tests/run_tests.py`) in a native test host.
 - The plugin folder layout, `plugin.json`, and skin/Q-Link JSON are modeled on an earlier working plugin, not verified against an official spec, and no `version.xml` is included. The open-mpc catalog tooling generates its own packaging and may need adjustments.
-- The strobe display refresh depends on how often the MPC polls parameters.
+- The animation is driven by the plugin telling the MPC to redraw (about 6 to 8 times a second). If the MPC does not redraw on those notifications, the character stays on a still pose that still follows the selected amp.
 - The octaver uses time-domain pitch shifting: good on chords, slightly artifacty on the lowest notes.
 - Both 32-bit and 64-bit ARM builds are included.
 

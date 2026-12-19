@@ -3,6 +3,7 @@
 or copied: leather, diamond plate, stamped labels, logo and footswitches are
 all procedural).  Usage: gen_skin.py <output dir>"""
 import os, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageFilter, ImageChops
 from scipy import ndimage
@@ -269,8 +270,9 @@ def make_dark():
     return to_img(base)
 
 
-def make_strobe():
-    w, h = 650, 186
+def make_screen():
+    """Metal bezel with a dark opening: the window the animated character lives in (opening is 630 x 276 at +10,+10)."""
+    w, h = 650, 296
     img = Image.new('RGBA', (w, h), (0, 0, 0, 0)); d = ImageDraw.Draw(img)
     yy, xx = np.mgrid[0:h, 0:w]
     metal = np.clip(120 + (-(xx / w) - (yy / h)) * 60 + 14 * np.sin(xx / 7.0), 50, 220)
@@ -279,9 +281,7 @@ def make_strobe():
     img.paste(m, (0, 0), mk)
     d.rounded_rectangle((0, 0, w - 1, h - 1), radius=26, outline=(10, 10, 12, 255), width=4)
     d.rounded_rectangle((8, 8, w - 9, h - 9), radius=20, outline=(24, 24, 28, 255), width=3)
-    d.rounded_rectangle((10, 10, w - 11, h - 11), radius=16, fill=(5, 8, 10, 255))   # opening (plotter sits on top)
-    for sx, sy in ((26, 26), (w - 26, 26), (26, h - 26), (w - 26, h - 26)):
-        pass
+    d.rounded_rectangle((10, 10, w - 11, h - 11), radius=16, fill=(5, 8, 10, 255))
     return img
 
 
@@ -299,7 +299,12 @@ def build(outdir):
     os.makedirs(outdir, exist_ok=True)
     save(make_panel(), outdir, 'panel.png')
     save(make_dark(), outdir, 'dark.png')
-    save(make_strobe(), outdir, 'strobe_bg.png')
+    save(make_screen(), outdir, 'screen_bg.png')
+    import gen_figure
+    save(gen_figure.blank(), outdir, 'anim_blank.png')
+    for amp, n in gen_figure.N_FRAMES.items():
+        for i in range(n):
+            save(gen_figure.render(amp, i), outdir, f'fig_{amp}_{i}.png')
     for key, txt in LABELS.items():
         for on in (False, True):
             save(stamped(txt, (300, 64), fs=44, spacing=8, on=on), outdir, f'{key}_{"on" if on else "off"}.png')
@@ -307,7 +312,7 @@ def build(outdir):
         for on in (False, True):
             save(stamped(txt, (200, 64), fs=40, spacing=6, on=on), outdir, f'{key}_{"on" if on else "off"}.png')
     for key, txt in (('amp', 'AMP'), ('cab', 'CAB'), ('hiz', 'HI-Z'), ('gate', 'GATE'), ('boost', 'FLUFF'), ('cut', 'CUT'), ('comp', 'COMP'),
-                     ('oct', 'OCTAVER'), ('rad', 'RAD'), ('dly', 'DELAY'), ('rev', 'REVERB'), ('tuner', 'TUNER')):
+                     ('oct', 'OCTAVER'), ('rad', 'RAD'), ('dly', 'DELAY'), ('rev', 'REVERB')):
         for on in (False, True):
             save(stamped(txt, (220, 64), fs=26 if len(txt) > 6 else (30 if len(txt) > 5 else (34 if len(txt) == 5 else 40)), spacing=3 if len(txt) > 6 else 6, on=on), outdir, f'tog_{key}_{"on" if on else "off"}.png')
     for key, txt in (('poly', 'POLY'), ('orange', 'ORANGE')):
