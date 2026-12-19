@@ -14,7 +14,7 @@ Naming and branding: the name and skin art are original (MetalGuy logo, generic 
 
 ## Checks
 - [x] Offline: native DSP tests (`tests/run_tests.py`, 126 checks) and an offline skin render
-- [x] Device-tested by the author on an MPC Key 37
+- [x] Device-tested by the author on an MPC Key 37 (1.3.0; 1.4.0 not yet)
 - [ ] `catalog_check.py --catalog` has not been re-run for 1.4.0 (leaving this to CI)
 - [x] No manufacturer logos in the skin art, screenshot or plugin name
 - [x] `style` is `multi-fx`; 8 tags from `catalog/tags.json`
