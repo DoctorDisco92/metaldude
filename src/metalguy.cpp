@@ -828,7 +828,7 @@ struct ParamSpec { const char* name; const char* unit; int kind; float lo, hi, d
 
 const char* const kToneN[]  = { "DIRTY", "CLEAN" };
 const char* const kRModeN[] = { "NOCTURNE", "PLATE", "SPRING" };
-const char* const kOModeN[] = { "POLY", "ORANGE" };
+const char* const kOModeN[] = { "POLY", "RAGE" };
 // Picture shown in the middle of the AMP page: 0 = blank (the static pose of the selected amp shows),
 // 1..8 = DIRTY frames, 9..14 = CLEAN frames. The plugin steps it by itself (see Engine::process).
 const char* const kFrameN[] = { "-", "D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "C1", "C2", "C3", "C4", "C5", "C6" };
@@ -869,15 +869,15 @@ const ParamSpec kSpec[P_COUNT] = {
     { "CLEAN Volume", "dB", K_FLOAT, -24, 12, 0, 0, 0, 1 },
     { "CLEAN Gate", "dB", K_FLOAT, -80, -20, -64, 0, 0, 0 },
     { "Cut", "", K_BOOL, 0, 1, 0, 0, 0, 0 },
-    { "Fluff", "", K_BOOL, 0, 1, 0, 0, 0, 0 },
-    { "Fluff Drive", "%", K_FLOAT, 0, 100, 25, 0, 0, 0 },
-    { "Fluff Tone", "%", K_FLOAT, 0, 100, 55, 0, 0, 0 },
-    { "Fluff Level", "dB", K_FLOAT, -20, 12, 0, 0, 0, 1 },
+    { "Boost", "", K_BOOL, 0, 1, 0, 0, 0, 0 },
+    { "Boost Drive", "%", K_FLOAT, 0, 100, 25, 0, 0, 0 },
+    { "Boost Tone", "%", K_FLOAT, 0, 100, 55, 0, 0, 0 },
+    { "Boost Level", "dB", K_FLOAT, -20, 12, 0, 0, 0, 1 },
     { "Mid Enhance", "%", K_FLOAT, 0, 100, 40, 0, 0, 0 },
     { "Mid Switch", "", K_CHOICE, 0, 2, 0, 3, kMidPosN, 0 },
     { "Low Switch", "", K_CHOICE, 0, 1, 0, 2, kLowBN, 0 },
     { "Voltage", "", K_CHOICE, 0, 1, 0, 2, kVoltN, 0 },
-    { "Fluff Gate", "", K_CHOICE, 0, 2, 0, 3, kFGateN, 0 },
+    { "Boost Gate", "", K_CHOICE, 0, 2, 0, 3, kFGateN, 0 },
     { "Compressor", "", K_BOOL, 0, 1, 0, 0, 0, 0 },
     { "Comp", "%", K_FLOAT, 0, 100, 50, 0, 0, 0 },
     { "Octaver", "", K_BOOL, 0, 1, 0, 0, 0, 0 },
@@ -885,23 +885,23 @@ const ParamSpec kSpec[P_COUNT] = {
     { "Oct Down", "%", K_FLOAT, 0, 100, 60, 0, 0, 0 },
     { "Oct Up", "%", K_FLOAT, 0, 100, 0, 0, 0, 0 },
     { "Dry", "%", K_FLOAT, 0, 100, 100, 0, 0, 0 },
-    { "Orange Dist", "%", K_FLOAT, 0, 100, 70, 0, 0, 0 },
-    { "Orange Tone", "%", K_FLOAT, 0, 100, 50, 0, 0, 0 },
-    { "Orange Level", "%", K_FLOAT, 0, 100, 50, 0, 0, 0 },
-    { "Orange Gate", "dB", K_FLOAT, -80, -20, -55, 0, 0, 0 },
-    { "Delay", "", K_BOOL, 0, 1, 0, 0, 0, 0 },
-    { "Dly Time", "ms", K_LOG, 40, 900, 380, 0, 0, 0 },
-    { "Dly Fdbk", "%", K_FLOAT, 0, 85, 38, 0, 0, 0 },
-    { "Halo", "%", K_FLOAT, 0, 100, 45, 0, 0, 0 },
-    { "Dly Mix", "%", K_FLOAT, 0, 60, 22, 0, 0, 0 },
-    { "Reverb", "", K_BOOL, 0, 1, 0, 0, 0, 0 },
-    { "Rev Mode", "", K_CHOICE, 0, 2, 1, 3, kRModeN, 0 },
-    { "Rev Mix", "%", K_FLOAT, 0, 100, 30, 0, 0, 0 },
-    { "Rev Decay", "%", K_FLOAT, 0, 100, 55, 0, 0, 0 },
-    { "Rev Tone", "%", K_FLOAT, 0, 100, 55, 0, 0, 0 },
-    { "Rev Mod", "%", K_FLOAT, 0, 100, 40, 0, 0, 0 },
-    { "Rev HPF", "Hz", K_LOG, 20, 800, 80, 0, 0, 0 },
-    { "Rev Pre-Delay", "ms", K_FLOAT, 0, 100, 12, 0, 0, 0 },
+    { "Rage Dist", "%", K_FLOAT, 0, 100, 70, 0, 0, 0 },
+    { "Rage Tone", "%", K_FLOAT, 0, 100, 50, 0, 0, 0 },
+    { "Rage Level", "%", K_FLOAT, 0, 100, 50, 0, 0, 0 },
+    { "Rage Gate", "dB", K_FLOAT, -80, -20, -55, 0, 0, 0 },
+    { "Time", "", K_BOOL, 0, 1, 0, 0, 0, 0 },
+    { "Time Delay", "ms", K_LOG, 40, 900, 380, 0, 0, 0 },
+    { "Time Fdbk", "%", K_FLOAT, 0, 85, 38, 0, 0, 0 },
+    { "Time Halo", "%", K_FLOAT, 0, 100, 45, 0, 0, 0 },
+    { "Time Level", "%", K_FLOAT, 0, 60, 22, 0, 0, 0 },
+    { "Space", "", K_BOOL, 0, 1, 0, 0, 0, 0 },
+    { "Space Mode", "", K_CHOICE, 0, 2, 1, 3, kRModeN, 0 },
+    { "Space Level", "%", K_FLOAT, 0, 100, 30, 0, 0, 0 },
+    { "Space Decay", "%", K_FLOAT, 0, 100, 55, 0, 0, 0 },
+    { "Space Tone", "%", K_FLOAT, 0, 100, 55, 0, 0, 0 },
+    { "Space Mod", "%", K_FLOAT, 0, 100, 40, 0, 0, 0 },
+    { "Space HPF", "Hz", K_LOG, 20, 800, 80, 0, 0, 0 },
+    { "Space Pre-Delay", "ms", K_FLOAT, 0, 100, 12, 0, 0, 0 },
 };
 static_assert(sizeof(kSpec) / sizeof(kSpec[0]) == P_COUNT, "spec/enum mismatch");
 
@@ -1213,7 +1213,7 @@ iptr dispatch(AEffect* a, i32 op, i32 index, iptr value, void* ptr, float opt)
         case effGetEffectName: cpy(s, "MetalGuy", 32); return 1;
         case effGetProductString: cpy(s, "MetalGuy", 32); return 1;
         case effGetVendorString: cpy(s, "Doctor Disco", 64); return 1;
-        case effGetVendorVersion: return 1500;
+        case effGetVendorVersion: return 1600;
         case effGetTailSize: return 0;
         case effGetVstVersion: return 2400;
         case effStartProcess: case effStopProcess: return 0;
@@ -1243,7 +1243,7 @@ MD_EXPORT AEffect* VSTPluginMain(HostCallback cb)
     f.setParameter = setParam; f.getParameter = getParam;
     f.numPrograms = kNumPrograms; f.numParams = P_COUNT; f.numInputs = 2; f.numOutputs = 2;
     f.flags = effFlagsCanReplacing; f.initialDelay = e.gate.lookN;
-    f.object = inst; f.uniqueID = 0x44644d67; f.version = 1500;
+    f.object = inst; f.uniqueID = 0x44644d67; f.version = 1600;
     f.processReplacing = procRep; f.processDoubleReplacing = 0;
     return &f;
 }
