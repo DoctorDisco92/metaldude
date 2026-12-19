@@ -18,24 +18,33 @@ def peak_hz(y, lo, hi, n=65536, start=0):
     f, s = spec(y[start:start + n] if len(y) >= start + n else np.pad(y[start:], (0, n)), n=n)
     m = (f >= lo) & (f <= hi); return f[m][np.argmax(s[m])], s[m].max()
 
-# ---------------------------------------------------------------- gate
+# ---------------------------------------------------------------- gate (one per amp, keyed from the guitar)
 rng = np.random.default_rng(3)
 hiss = (rng.standard_normal(SR * 4) * 10 ** (-72 / 20)).astype(np.float32)
 note = pluck(110, 1.2, seed=7, amp=0.3)
 x = hiss.copy(); x[SR:SR + len(note)] += note
-on, _ = run(x, dict(TONE=0, GATE=1.0, GTHR=0.55))                       # -58 dB
-off, _ = run(x, dict(TONE=0, GATE=0.0))
 gap = slice(int(3.0 * SR), int(3.9 * SR))
-red = rms_db(off[gap]) - rms_db(on[gap])
-check('gate: >=35 dB hiss reduction between notes', red >= 35, f'{red:.1f} dB')
-a, b = slice(SR, SR + 2000), slice(SR, SR + 2000)
-atk = rms_db(on[a]) - rms_db(off[a])
-check('gate: pick attack passes (look-ahead)', atk > -1.5, f'{atk:+.2f} dB first 45 ms')
-sus = rms_db(on[SR + 8000:SR + 30000]) - rms_db(off[SR + 8000:SR + 30000])
-check('gate: sustain untouched', abs(sus) < 0.5, f'{sus:+.2f} dB')
-# chatter: gate must not flutter during a decaying note
-env = np.abs(on[SR + 30000:SR + 52000]); w = np.convolve(env, np.ones(441) / 441, 'valid')
-check('gate: no chatter on decay', np.all(np.diff(w[::441]) < 0.02))
+for ci, cn in enumerate(('REV', 'NU', 'FRIED', 'CLEAN')):
+    tn = ci / 3
+    on, _ = run(x, dict(TONE=tn, GATE=1.0, GTHR=0.55))                       # -58 dB
+    off, _ = run(x, dict(TONE=tn, GATE=0.0))
+    red = rms_db(off[gap]) - rms_db(on[gap])
+    check(f'gate {cn}: >=35 dB hiss reduction between notes', red >= 35, f'{red:.1f} dB')
+    a, b = slice(SR, SR + 2000), slice(SR, SR + 2000)
+    atk = rms_db(on[a]) - rms_db(off[a])
+    check(f'gate {cn}: pick attack passes (look-ahead)', atk > -1.5, f'{atk:+.2f} dB first 45 ms')
+    sus = rms_db(on[SR + 8000:SR + 30000]) - rms_db(off[SR + 8000:SR + 30000])
+    check(f'gate {cn}: sustain untouched', abs(sus) < 0.5, f'{sus:+.2f} dB')
+    env = np.abs(on[SR + 30000:SR + 52000]); w = np.convolve(env, np.ones(441) / 441, 'valid')
+    check(f'gate {cn}: no chatter on decay', np.all(np.diff(w[::441]) < 0.02))
+# each amp keeps its own gate threshold: raising REV's must not touch NU
+nu_a, _ = run(x, dict(TONE=1 / 3, GATE=1.0, GTHR=0.55)); nu_b, _ = run(x, dict(TONE=1 / 3, GATE=1.0, GTHR=0.55, GTHR0=1.0))
+check('gate: thresholds are per amp (REV knob leaves NU alone)', np.array_equal(nu_a, nu_b))
+# keyed from the guitar, not from the amp output: a loud note at the threshold edge is not choked by amp gain
+soft = pluck(110, 1.5, seed=4, amp=0.02); xs = np.zeros(SR * 3, np.float32); xs[SR:SR + len(soft)] = soft
+g_on, _ = run(xs, dict(TONE=2 / 3, GATE=1.0, GTHR=0.4)); g_off, _ = run(xs, dict(TONE=2 / 3, GATE=0.0))
+check('gate: a soft played note (-37 dB) stays open at a -50 dB threshold, however much gain the amp adds',
+      abs(rms_db(g_on[SR + 4000:SR + 30000]) - rms_db(g_off[SR + 4000:SR + 30000])) < 0.5)
 
 # ---------------------------------------------------------------- tuner
 def tune(f, cents, harm=(1, .6, .4, .3), dur=3.0, sr=SR, left=False):
@@ -84,6 +93,25 @@ check('tuner: asks the host to redraw the text, rate limited', 1 <= h_[3] <= 35,
 h_ = host_reports(tone(110, 2.0), dict(TUNER=0.0))
 check('tuner: silent towards the host while off', sum(h_[:4]) == 0)
 
+def displays(x, params):
+    path = os.path.join(tempfile.mkdtemp(), 'd'); os.environ['MG_DISPLAY'] = path
+    try: run(x, params)
+    finally: del os.environ['MG_DISPLAY']
+    return {int(k): v for k, v in (l.rstrip('\n').split('|', 1) for l in open(path))}
+d_ = displays(tone(110 * 2 ** (12 / 1200), 3.0), dict(TUNER=1.0))
+check('tuner: Note text reads as the note name (A)', d_[P['NOTE']] == 'A', d_[P['NOTE']])
+check('tuner: Cents text reads as signed cents', d_[P['CENTS']].startswith('+1') and d_[P['CENTS']].endswith('ct'), d_[P['CENTS']])
+d_ = displays(np.zeros(SR * 2, np.float32), dict(TUNER=1.0))
+check('tuner: silence reads "no sig" so a dead input is obvious', d_[P['CENTS']] == 'no sig' and d_[P['NOTE']] == '--', d_[P['CENTS']])
+noise = (np.random.default_rng(5).standard_normal(SR * 2) * 10 ** (-40 / 20)).astype(np.float32)
+d_ = displays(noise, dict(TUNER=1.0, HIZ=0.0))
+check('tuner: unpitched input shows its level in dB (about -40)', d_[P['CENTS']].endswith('dB') and abs(float(d_[P['CENTS']].split()[0]) + 40) < 3, d_[P['CENTS']])
+d_ = displays(tone(110, 1.0), dict(TUNER=0.0))
+check('tuner: shows OFF when off', d_[P['CENTS']] == 'OFF')
+check('tuner: text fits the classic 8 character VST2 limit', all(len(v) <= 8 for k, v in d_.items() if k in (P['NOTE'], P['CENTS'])))
+quiet = tone(110, 3.0, amp=0.0008, harm=(1, .6, .4, .3)); l_, r_, lg_ = run(quiet, dict(TUNER=1.0), log=True)
+check('tuner: still finds the note on a very quiet guitar (-62 dB)', round(np.mean(lg_[lg_[:, 0] > 2 * SR][:, 1]) * 12) == 10)
+
 # ---------------------------------------------------------------- octaver
 base = dict(TONE=1.0, GATE=0, HIZ=0, AMP=0.0, OCT=1.0, ODIR=0.0, OCT1=0.0, OCTUP=0.0, DRIVE=0.1, OMODE=0.0)  # near-linear
 n220 = tone(220, 2.0, amp=0.05, harm=(1, 0.3, 0.1))
@@ -124,46 +152,65 @@ c2, _ = run(loud_soft, dict(cb, COMPON=0.0, COMP=1.0)); check('compressor off: k
 c3, _ = run(loud_soft, dict(cb, COMPON=1.0, COMP=0.2)); r3 = rms_db(c3[int(.5*SR):SR]) - rms_db(c3[int(1.5*SR):])
 check('compressor: more Comp = more squash', r1 < r3 < r0, f'{r0:.1f} / {r3:.1f} / {r1:.1f} dB')
 
-# ---------------------------------------------------------------- Precision Drive boost
-pb = dict(TONE=1.0, GATE=0, HIZ=0, AMP=0.0, CAB=0.0, OCT=0.0, BOOST=1.0, BGATE=0.0)
+# ---------------------------------------------------------------- Fluff Drive pedal
+fb = dict(TONE=1.0, GATE=0, HIZ=0, AMP=0.0, CAB=0.0, OCT=0.0, BOOST=1.0, FGATE=0.0, FMIDPOS=0.5, FMID=0.0, FLOWB=0.0, FVOLT=0.0)
 def harm_db(y):
     f, s_ = spec(y[SR // 2:SR // 2 + 65536], n=65536); fu_ = s_[(f > 190) & (f < 202)].max()
     return 20 * np.log10(np.sqrt((s_[(f > 300) & (f < 8000)] ** 2).sum()) / fu_)
+def lvl_at(hz, par, amp=0.01):
+    y_, _ = run(tone(hz, 1.5, amp, harm=(1,)), dict(fb, **par)); return rms_db(y_[SR // 2:])
 sx = tone(196, 2.0, amp=0.03, harm=(1,))
-lowx = tone(900, 1.5, amp=0.01, harm=(1,))
-b0, _ = run(lowx, dict(pb, BDRIVE=0.0, BGAIN=0.0)); b1, _ = run(lowx, dict(pb, BDRIVE=0.0, BGAIN=1.0))
-g = rms_db(b1[SR // 2:]) - rms_db(b0[SR // 2:]); check('PD: Volume gives 20 dB of range', 18 < g < 22, f'{g:+.1f} dB')
-p0, _ = run(sx, dict(pb, BDRIVE=0.0)); p1, _ = run(sx, dict(pb, BDRIVE=1.0))
-check('PD: clean at Drive 0, overdriven at Drive 100', harm_db(p0) < -60 and harm_db(p1) > -50, f'{harm_db(p0):.0f} / {harm_db(p1):.0f} dB harmonics')
-def tilt(att):
-    lo, _ = run(tone(90, 1.0, .01, harm=(1,)), dict(pb, BVOICE=att)); hi_, _ = run(tone(900, 1.0, .01, harm=(1,)), dict(pb, BVOICE=att))
-    return rms_db(lo[SR // 2:]) - rms_db(hi_[SR // 2:])
-check('PD: Attack tightens the low end', tilt(1.0) < tilt(0.0) - 10, f'{tilt(0.0):.1f} -> {tilt(1.0):.1f} dB')
-def brt(k):
-    y_, _ = run(tone(7000, 1.0, .01, harm=(1,)), dict(pb, BBRIGHT=k)); return rms_db(y_[SR // 2:])
-check('PD: Bright opens the top end', brt(1.0) > brt(0.0) + 6, f'{brt(1.0)-brt(0.0):+.1f} dB at 7 kHz')
-hz_ = (np.random.default_rng(1).standard_normal(SR * 2) * 10 ** (-66 / 20)).astype(np.float32)
-q0, _ = run(hz_, dict(pb, BDRIVE=0.6, BGAIN=1.0)); q1, _ = run(hz_, dict(pb, BDRIVE=0.6, BGAIN=1.0, BGATE=0.55))
-check('PD: its own gate shuts off hiss', rms_db(q0[SR:]) - rms_db(q1[SR:]) > 35)
+off_, _ = run(sx, dict(fb, BOOST=0.0)); check('Fluff: bypass is clean and unchanged', harm_db(off_) < -70)
+g = lvl_at(900, dict(FDRIVE=0.0, FLEVEL=1.0)) - lvl_at(900, dict(FDRIVE=0.0, FLEVEL=0.0))
+check('Fluff: Level covers 32 dB (-20 .. +12)', 30 < g < 34, f'{g:+.1f} dB')
+p0, _ = run(sx, dict(fb, FDRIVE=0.0)); p1, _ = run(sx, dict(fb, FDRIVE=1.0))
+check('Fluff: clean-ish at Drive 0, heavily overdriven at Drive 100', harm_db(p0) < -35 and harm_db(p1) > -25, f'{harm_db(p0):.0f} / {harm_db(p1):.0f} dB harmonics')
+chd0 = (pluck(110, 2.5, seed=11) + pluck(165, 2.5, seed=12) + pluck(220, 2.5, seed=13)) / 3 * 0.3
+def hf(par):
+    y_, _ = run(chd0, dict(fb, FDRIVE=0.8, **par)); f, s_ = spec(y_[8000:8000 + 65536], n=65536); return 10 * np.log10((s_[f > 2500] ** 2).sum() / (s_ ** 2).sum())
+check('Fluff: Tone opens the top end', hf(dict(FTONE=1.0)) > hf(dict(FTONE=0.0)) + 8, f'{hf(dict(FTONE=0.0)):.1f} -> {hf(dict(FTONE=1.0)):.1f} dB')
+m_off = lvl_at(780, dict(FMID=1.0, FMIDPOS=0.5)) - lvl_at(780, dict(FMID=0.0, FMIDPOS=0.5))
+m_post = lvl_at(780, dict(FMID=1.0, FMIDPOS=1.0)) - lvl_at(780, dict(FMID=0.0, FMIDPOS=1.0))
+m_pre = lvl_at(780, dict(FMID=1.0, FMIDPOS=0.0)) - lvl_at(780, dict(FMID=0.0, FMIDPOS=0.0))
+check('Fluff: Mid Enhance switch OFF takes the mid knob out', abs(m_off) < 0.1, f'{m_off:+.2f} dB')
+check('Fluff: Mid Enhance POST adds up to ~12 dB at 780 Hz', 9 < m_post < 13.5, f'{m_post:+.1f} dB')
+check('Fluff: Mid Enhance PRE boosts the mids into the clipping', m_pre > 6, f'{m_pre:+.1f} dB')
+def pre_post(pos):
+    y_, _ = run(sx, dict(fb, FDRIVE=0.7, FMID=1.0, FMIDPOS=pos)); return harm_db(y_)
+check('Fluff: PRE and POST sound different', abs(pre_post(0.0) - pre_post(1.0)) > 1.0, f'{pre_post(0.0):.1f} vs {pre_post(1.0):.1f} dB')
+lb = lvl_at(90, dict(FLOWB=1.0, FDRIVE=0.0)) - lvl_at(90, dict(FLOWB=0.0, FDRIVE=0.0))
+check('Fluff: Low Boost switch adds low end (90 Hz)', 2.5 < lb < 6, f'{lb:+.1f} dB')
+tight = lambda lo: (lambda y_: rms_db(y_[SR // 2:]))(run(tone(110, 1.5, 0.03, harm=(1,)), dict(fb, FDRIVE=0.8, FLOWB=lo))[0])
+check('Fluff: Low Boost keeps more low end through the clipping stage', tight(1.0) > tight(0.0) + 3, f'{tight(1.0)-tight(0.0):+.1f} dB')
+v9 = lvl_at(500, dict(FDRIVE=0.6, FVOLT=0.0), amp=0.05); v18 = lvl_at(500, dict(FDRIVE=0.6, FVOLT=1.0), amp=0.05)
+check('Fluff: 18V gives more headroom and output than 9V', v18 > v9 + 3, f'{v18-v9:+.1f} dB')
+hz_ = (np.random.default_rng(1).standard_normal(SR * 3) * 10 ** (-60 / 20)).astype(np.float32)
+def gate_red(sw, nz=hz_):
+    a_, _ = run(nz, dict(fb, FDRIVE=0.6, FLEVEL=0.9, FGATE=0.0)); b_, _ = run(nz, dict(fb, FDRIVE=0.6, FLEVEL=0.9, FGATE=sw)); return rms_db(a_[SR:]) - rms_db(b_[SR:])
+check('Fluff gate OFF passes everything', gate_red(0.0) == 0.0)
+check('Fluff gate LOW shuts off -60 dB hiss', gate_red(0.5) > 25, f'{gate_red(0.5):.0f} dB')
+mid_noise = (np.random.default_rng(2).standard_normal(SR * 3) * 10 ** (-52 / 20)).astype(np.float32)
+check('Fluff gate HIGH also catches louder noise (-52 dB) that LOW lets through', gate_red(1.0, mid_noise) > 25 and gate_red(0.5, mid_noise) < 3, f'{gate_red(0.5, mid_noise):.1f} / {gate_red(1.0, mid_noise):.1f} dB')
+g2, _ = run(sx, dict(fb, FDRIVE=0.6, FGATE=1.0)); g3, _ = run(sx, dict(fb, FDRIVE=0.6, FGATE=0.0))
+check('Fluff gate stays open while playing (keyed from the input)', abs(rms_db(g2[SR:]) - rms_db(g3[SR:])) < 0.3)
+check('Super Rodent is gone (no Rodent/RAT parameters)', not any(k.startswith(('RAT', 'ROD')) for k in P))
 
-# ---------------------------------------------------------------- Keeley modes (octaver ORANGE / RODENT)
-rt = dict(TONE=1.0, GATE=0, HIZ=0, AMP=0.0, CAB=0.0, BOOST=0.0, OCT=1.0, OCT1=0.0, OCTUP=0.0, ODIR=1.0, OMODE=1.0, RATGATE=0.0, ORGATE=0.0)
+# ---------------------------------------------------------------- Angry Orange (octaver mode)
+rt = dict(TONE=1.0, GATE=0, HIZ=0, AMP=0.0, CAB=0.0, BOOST=0.0, OCT=1.0, OCT1=0.0, OCTUP=0.0, ODIR=1.0, OMODE=1.0, ORGATE=0.0)
 r0, _ = run(sx, dict(rt, OMODE=0.0))
 check('octaver POLY is clean', harm_db(r0) < -60, f'{harm_db(r0):.0f} dB')
-for nm, om, filt, gate in (('ORANGE', 0.5, 'ORTONE', 'ORGATE'), ('RODENT', 1.0, 'RATFILT', 'RATGATE')):
-    m = dict(rt, OMODE=om)
-    r1, _ = run(sx, m)
-    check(f'{nm}: heavily distorted', harm_db(r1) > -12, f'{harm_db(r1):.0f} dB')
-    def hf(k, m=m, filt=filt):
-        y_, _ = run(sx, dict(m, **{filt: k})); f, s_ = spec(y_[SR // 2:SR // 2 + 65536], n=65536); return 10 * np.log10((s_[f > 4000] ** 2).sum() / (s_ ** 2).sum())
-    if nm == 'RODENT': check('RODENT: Filter darkens as it goes up', hf(1.0) < hf(0.0) - 10, f'{hf(0.0):.1f} -> {hf(1.0):.1f} dB')
-    else: check('ORANGE: Tone brightens as it goes up', hf(1.0) > hf(0.0) + 6, f'{hf(0.0):.1f} -> {hf(1.0):.1f} dB')
-    g0, _ = run(hz_, m); g1, _ = run(hz_, dict(m, **{gate: 0.6}))
-    check(f'{nm}: its own gate shuts off hiss (main gate off)', rms_db(g0[SR:]) - rms_db(g1[SR:]) > 35, f'{rms_db(g0[SR:]) - rms_db(g1[SR:]):.0f} dB')
-    g2, _ = run(sx, dict(m, **{gate: 0.5}))
-    check(f'{nm}: gate stays open while playing', abs(rms_db(g2[SR:]) - rms_db(r1[SR:])) < 0.5)
-    lo, _ = run(sx, dict(m, **{'ORDIST' if nm == 'ORANGE' else 'RATDIST': 0.1})); hi, _ = run(sx, dict(m, **{'ORDIST' if nm == 'ORANGE' else 'RATDIST': 1.0}))
-    check(f'{nm}: gain knob adds distortion', harm_db(hi) > harm_db(lo) + 3, f'{harm_db(lo):.0f} -> {harm_db(hi):.0f} dB')
+m = dict(rt)
+r1, _ = run(sx, m)
+check('ORANGE: heavily distorted', harm_db(r1) > -12, f'{harm_db(r1):.0f} dB')
+def hfo(k):
+    y_, _ = run(sx, dict(m, ORTONE=k)); f, s_ = spec(y_[SR // 2:SR // 2 + 65536], n=65536); return 10 * np.log10((s_[f > 4000] ** 2).sum() / (s_ ** 2).sum())
+check('ORANGE: Tone brightens as it goes up', hfo(1.0) > hfo(0.0) + 6, f'{hfo(0.0):.1f} -> {hfo(1.0):.1f} dB')
+g0, _ = run(hz_, m); g1, _ = run(hz_, dict(m, ORGATE=0.6))
+check('ORANGE: its own gate shuts off hiss (main gate off)', rms_db(g0[SR:]) - rms_db(g1[SR:]) > 35, f'{rms_db(g0[SR:]) - rms_db(g1[SR:]):.0f} dB')
+g2, _ = run(sx, dict(m, ORGATE=0.5))
+check('ORANGE: gate stays open while playing', abs(rms_db(g2[SR:]) - rms_db(r1[SR:])) < 0.5)
+lo, _ = run(sx, dict(m, ORDIST=0.1)); hi, _ = run(sx, dict(m, ORDIST=1.0))
+check('ORANGE: gain knob adds distortion', harm_db(hi) > harm_db(lo) + 3, f'{harm_db(lo):.0f} -> {harm_db(hi):.0f} dB')
 
 # ---------------------------------------------------------------- RAD chorus
 cx = tone(196, 2.0, 0.1, harm=(1, .4, .2))
@@ -204,12 +251,57 @@ tt = np.arange(SR * 2) / SR
 def amp_range(i):
     o = [rms_db(run((a_ * np.sin(2 * np.pi * 440 * tt)).astype(np.float32), dict(TONE=i / 3, GATE=0, BOOST=0, DRIVE=0.5))[0][SR:]) for a_ in (0.01, 0.1)]
     return o[1] - o[0]
-for i, nm in enumerate(('REKT', 'ALT', 'SLO')):
+for i, nm in enumerate(('REV', 'NU', 'FRIED')):
     v_ = amp_range(i); check(f'{nm}: saturated at guitar levels (20 dB in -> <2 dB out)', v_ < 2, f'{v_:.1f} dB')
 y_, _ = run((0.063 * np.sin(2 * np.pi * 440 * tt)).astype(np.float32), dict(TONE=1.0, GATE=0, BOOST=0, DRIVE=0.5))
 f, s_ = spec(y_[SR // 2:SR // 2 + 65536], n=65536); fu_ = s_[(f > 430) & (f < 450)].max()
 thd_ = 100 * np.sqrt(sum(s_[(f > 440 * k - 15) & (f < 440 * k + 15)].max() ** 2 for k in range(2, 10))) / fu_
 check('CLEAN: stays clean (<2% THD)', thd_ < 2, f'{thd_:.2f}%')
+
+# every amp has its own Bass / Mid / Treble, Drive and Volume
+chd = (pluck(110, 2.5, seed=11) + pluck(165, 2.5, seed=12) + pluck(220, 2.5, seed=13)) / 3 * 1.2
+def band_db(l, lo, hi):
+    f_, s2 = spec(l[8000:8000 + 65536], n=65536); return 10 * np.log10((s2[(f_ >= lo) & (f_ < hi)] ** 2).sum() + 1e-12)
+for i, nm in enumerate(('REV', 'NU', 'FRIED', 'CLEAN')):
+    base_ = dict(TONE=i / 3, GATE=0, BOOST=0, DRIVE=0.5)
+    lo0, _ = run(chd, dict(base_, BASS=0.0)); lo1, _ = run(chd, dict(base_, BASS=1.0))
+    check(f'{nm}: Bass knob moves the low end', band_db(lo1, 60, 250) - band_db(lo0, 60, 250) > 4, f'{band_db(lo1,60,250)-band_db(lo0,60,250):+.1f} dB')
+    m0, _ = run(chd, dict(base_, MID=0.0)); m1, _ = run(chd, dict(base_, MID=1.0))
+    check(f'{nm}: Mid knob moves the mids', band_db(m1, 500, 2500) - band_db(m0, 500, 2500) > 3, f'{band_db(m1,500,2500)-band_db(m0,500,2500):+.1f} dB')
+    t0, _ = run(chd, dict(base_, TREB=0.0)); t1, _ = run(chd, dict(base_, TREB=1.0))
+    check(f'{nm}: Treble knob moves the highs', band_db(t1, 2500, 9000) - band_db(t0, 2500, 9000) > 5, f'{band_db(t1,2500,9000)-band_db(t0,2500,9000):+.1f} dB')
+    v0, _ = run(chd, dict(base_, VOL=0.25)); v1, _ = run(chd, dict(base_, VOL=0.75))
+    check(f'{nm}: Volume knob is a 18 dB span between 25% and 75%', abs((rms_db(v1[8000:100000]) - rms_db(v0[8000:100000])) - 18) < 0.8, f'{rms_db(v1[8000:100000]) - rms_db(v0[8000:100000]):.1f} dB')
+    d0, _ = run(chd, dict(base_, DRIVE=0.1)); d1, _ = run(chd, dict(base_, DRIVE=0.9))
+    check(f'{nm}: Drive knob changes the gain/tone', abs(rms_db(d1[8000:100000]) - rms_db(d0[8000:100000])) > 0.5 or band_db(d1, 2500, 9000) != band_db(d0, 2500, 9000))
+# the on-screen knobs (and Q-Links) edit whichever amp is selected, and every amp keeps its own values
+sh_a, _ = run(chd, dict(TONE=1 / 3, GATE=0, **{'@DRIVE': 0.9, '@BASS': 0.2})); st_a, _ = run(chd, dict(TONE=1 / 3, GATE=0, DRIVE1=0.9, BASS1=0.2))
+check('shared knob edits the selected amp (NU) exactly like its own copy', np.array_equal(sh_a, st_a))
+sh_b, _ = run(chd, dict(TONE=1 / 3, GATE=0, **{'@DRIVE': 0.9})); sh_c, _ = run(chd, dict(TONE=0, GATE=0, **{'@DRIVE': 0.9}))
+sh_d, _ = run(chd, dict(TONE=0, GATE=0))
+check('shared knob leaves the other amps alone', np.array_equal(run(chd, dict(TONE=1 / 3, GATE=0, **{'@DRIVE': 0.9}))[0], sh_b) and not np.array_equal(sh_c, sh_d))
+d_ = displays(np.zeros(2000, np.float32), dict(TONE=1.0))
+check('knobs show the selected amp: CLEAN has its own defaults (28 %, -64 dB)', d_[P['DRIVE']] == '28 %' and d_[P['GTHR']] == '-64 dB', f"{d_[P['DRIVE']]} / {d_[P['GTHR']]}")
+d_ = displays(np.zeros(2000, np.float32), dict(TONE=0.0))
+check('knobs show the selected amp: REV defaults (62 %, -52 dB)', d_[P['DRIVE']] == '62 %' and d_[P['GTHR']] == '-52 dB')
+d_ = displays(np.zeros(2000, np.float32), dict(TONE=1.0, DRIVE3=0.5))
+check('editing an amp\'s own copy updates the knob while that amp is selected', d_[P['DRIVE']] == '50 %')
+d_ = displays(np.zeros(2000, np.float32), dict(TONE=0.0, DRIVE3=0.5))
+check('editing another amp\'s copy leaves the knob alone', d_[P['DRIVE']] == '62 %')
+h_ = host_reports(np.zeros(SR, np.float32), dict(TONE=2 / 3))
+check('selecting another amp tells the host the knobs changed (6 knobs + redraw)', h_[6] >= 6 and h_[3] >= 1, f'{h_[6]:.0f} automates, {h_[3]:.0f} redraws')
+h_ = host_reports(np.zeros(SR, np.float32), dict(TONE=0.0))
+check('no host notifications when nothing changed', h_[6] == 0 and h_[3] == 0)
+n0, _ = run(chd, dict(TONE=1 / 3, GATE=0)); n1, _ = run(chd, dict(TONE=1 / 3, GATE=0, BASS0=0.0, TREB0=1.0, MID0=0.0, DRIVE0=1.0, VOL0=1.0))
+check('amp knobs are per amp (REV knobs leave NU untouched)', np.array_equal(n0, n1))
+# the amps sound different from each other
+def voicing(i):
+    l, _ = run(chd, dict(TONE=i / 3, GATE=0, BOOST=0, DRIVE=0.5))
+    scoop = band_db(l, 500, 1000) - 0.5 * (band_db(l, 100, 250) + band_db(l, 2000, 4000))
+    return scoop, band_db(l, 80, 250) - band_db(l, 500, 1000)
+rev_v, nu_v, fr_v = voicing(0), voicing(1), voicing(2)
+check('NU is the most mid-scooped amp', nu_v[0] < rev_v[0] - 2 and nu_v[0] < fr_v[0] - 2, f'mids vs lows/highs: REV {rev_v[0]:.1f} NU {nu_v[0]:.1f} FRIED {fr_v[0]:.1f} dB')
+check('FRIED is tighter on the low end than NU', fr_v[1] < nu_v[1] - 3, f'bass/mid NU {nu_v[1]:.1f} FRIED {fr_v[1]:.1f} dB')
 
 # ---------------------------------------------------------------- toggles / routing
 t_ = pluck(110, 1.0, seed=9)

@@ -1,26 +1,31 @@
 """Helpers for driving the native test host and analysing its output."""
-import numpy as np, subprocess, os, tempfile
+import numpy as np, subprocess, os, sys, tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOST = os.path.join(ROOT, 'build', 'host')
 LIB = os.path.join(ROOT, 'build', 'libmetalguy_native.so')
 SR = 44100
 
-# parameter indices (must match src/metalguy.cpp)
-P = dict(TONE=0, RAD=1, RADMIX=2, RADRATE=3, DRIVE=4, LEVEL=5, GATE=6, GTHR=7, GREL=8,
-         BASS=9, TREB=10, TUNER=11, BOOST=12, BGAIN=13, BVOICE=14, OCT=15, OMODE=16,
-         OCT1=17, OCTUP=18, ODIR=19, DLY=20, DTIME=21, DFB=22, HALO=23, DMIX=24,
-         RADDEPTH=25, INGAIN=26, HIZ=27, HIZAMT=28, AMP=29, CAB=30, REV=31, RMIX=32, RDEPTH=33, RTONE=34, COMPON=35, COMP=36, NOTE=37, CENTS=38, STROBE=39, BDRIVE=40, BBRIGHT=41, BGATE=42, RATDIST=43, RATFILT=44, RATLVL=45, RATGATE=46, ORDIST=47, ORTONE=48, ORLVL=49, ORGATE=50)
+# parameter indices come from the Param enum in src/metalguy.cpp
+sys.path.insert(0, os.path.join(ROOT, 'tools'))
+from params import P, COUNT
+# per-amp knobs: DRIVE/BASS/MID/TREB/VOL/GTHR address the amp selected by TONE (REV 0, NU 1/3, FRIED 2/3, CLEAN 1);
+# the explicit DRIVE0..GTHR3 names always work too.
+_CHAN = dict(DRIVE='DRIVE', BASS='BASS', MID='MID', TREB='TREB', VOL='VOL', LEVEL='VOL', GTHR='GTHR')
 
 def run(x, params=None, sr=SR, block=128, left_only=False, prog=None, log=False, lib=LIB):
     """x mono float32 -> (L, R[, paramlog]). params: {name: normalised 0..1}."""
     d = tempfile.mkdtemp()
     fi, fo, fl = (os.path.join(d, n) for n in ('i', 'o', 'l'))
     np.asarray(x, np.float32).tofile(fi)
-    args = [HOST, lib, fi, fo, str(sr), '-b', str(block)]
+    args = [HOST, lib, fi, fo, str(sr), '-b', str(block), '-t', '%d,%d,%d' % (P['NOTE'], P['CENTS'], P['STROBE'])]
     if left_only: args.append('-l')
     if log: args += ['-p', fl]
     if prog is not None: args.append('prog=%d' % prog)
-    for k, v in (params or {}).items():
+    params = dict(params or {})
+    ch = int(round(params.get('TONE', 0.0) * 3))
+    for k, v in params.items():
+        if k.startswith('@'): k = k[1:]          # raw index: the selected-amp knob itself
+        elif k in _CHAN: k = '%s%d' % (_CHAN[k], ch)
         args.append('%d=%.6f' % (P[k], v))
     subprocess.run(args, check=True)
     o = np.fromfile(fo, np.float32).reshape(-1, 2)

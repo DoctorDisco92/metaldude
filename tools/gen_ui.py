@@ -75,8 +75,8 @@ def bank(col, row, n):
     return f"{col * CW + 2} {34 + row * CH + 2} {n * CW - 4} 105"
 
 
-TONE_BANKS = [bank(1, 0, 4), bank(1, 2, 4), bank(1, 3, 4), bank(1, 4, 4)]
-PEDAL_BANKS = [bank(1, 0, 4), bank(1, 2, 3), bank(1, 3, 4), bank(1, 4, 4)]
+TONE_BANKS = [bank(1, 0, 4), bank(1, 1, 4), bank(1, 2, 3), bank(1, 3, 4)]
+PEDAL_BANKS = [bank(1, 0, 4), bank(2, 2, 3), bank(1, 3, 1), bank(1, 4, 4)]
 
 
 def cell(col, row):
@@ -91,6 +91,20 @@ def cknob(name, param, col, row):
 def ctoggle(name, stem, param, col, row):
     x, y = cell(col, row)
     return button(name, f"tog_{stem}", (x + 18, y + 22, 220, 64), param)
+
+
+def caption(name, text, col, row):
+    x, y = cell(col, row)
+    return comp(name, 'Label', {"version": 1, "textStyle": {"version": 1, "font": {"version": 1, "name": "Titillium Web", "style": "SemiBold", "height": 19.0},
+                                                          "colour": "ff8a8078", "justification": "horizontallyCentred verticallyCentred", "case": "Upper Case"},
+                                "type": "Text", "handleName": "Invalid", "text": text}, (x + 8, y + 4, CW - 16, 26), show='Show')
+
+
+def switch(name, col, row, param, opts):
+    """Radio group of stamped segments (a 3-way or 2-way switch) under a caption."""
+    x, y = cell(col, row)
+    w = 78 if len(opts) == 3 else 118; gap = 3 if len(opts) == 3 else 4
+    return [button(f"{name} {o}", f"sw_{o}", (x + 9 + i * (w + gap), y + 38, w, 64), param, i, len(opts)) for i, o in enumerate(opts)]
 
 
 def compact_def(defs):
@@ -111,7 +125,7 @@ def build():
     bg = lambda: image('bg', 'dark.png', (0, 0, 1280, 628))
     # ---- AMP (the pedal face, with the strobe tuner in the middle)
     amp = [image('panel', 'panel.png', (0, 0, 1280, 628))]
-    for i, n in enumerate(('rekt', 'alt', 'slo', 'clean')):
+    for i, n in enumerate(('rev', 'nu', 'fried', 'clean')):
         amp.append(button(f"tone {n}", f"tone_{n}", (48, 22 + 78 * i, 300, 64), P['TONE'], i, 4))
     for i, (n, pa) in enumerate((('rad', 'RAD'), ('oct', 'OCT'), ('dly', 'DLY'), ('verb', 'REV'))):
         amp.append(button(f"top {n}", f"top_{n}", (1042, 22 + 78 * i, 200, 64), P[pa]))
@@ -127,35 +141,44 @@ def build():
             value_label('cents', P['CENTS'], (570, 244, 210, 54), 38.0, 'SemiBold', 'ff9ad9a8'),
             button('tuner', 'tog_tuner', (792, 238, 220, 64), P['TUNER'])]
 
-    # ---- TONE + FX
-    tone = [bg(), header('hdr', 'TONE + FX  /  AMP - GATE - HI-Z - RAD - DELAY - REVERB')]
+    # ---- TONE + FX.  Rows 0 and 1 edit the selected amp: the plugin keeps a separate set of values per amp and shows them here.
+    tone = [bg(), header('hdr', 'TONE + FX  /  AMP KNOBS ARE FOR THE SELECTED AMP - GATE - HI-Z - RAD - DELAY - REVERB')]
+    tone.append(ctoggle('amp', 'amp', P['AMP'], 0, 0))
+    tone.append(ctoggle('cab', 'cab', P['CAB'], 0, 1))
+    for lab, key, col, row in (('drive', 'DRIVE', 1, 0), ('bass', 'BASS', 2, 0), ('mid', 'MID', 3, 0), ('treble', 'TREB', 4, 0),
+                               ('volume', 'VOL', 1, 1), ('gate thr', 'GTHR', 2, 1)):
+        tone.append(cknob(lab, P[key], col, row))
     rows = [
-        [('t', 'amp', 'AMP'), ('k', 'DRIVE'), ('k', 'BASS'), ('k', 'TREB'), ('k', 'LEVEL')],
-        [('t', 'cab', 'CAB'), ('t', 'gate', 'GATE'), ('k', 'GTHR'), ('k', 'GREL'), ('t', 'hiz', 'HIZ')],
-        [('t', 'rad', 'RAD'), ('k', 'RADMIX'), ('k', 'RADRATE'), ('k', 'RADDEPTH'), ('k', 'INGAIN')],
+        None,
+        [None, None, None, ('k', 'INGAIN'), ('k', 'HIZAMT')],
+        [('t', 'rad', 'RAD'), ('k', 'RADMIX'), ('k', 'RADRATE'), ('k', 'RADDEPTH'), ('t', 'gate', 'GATE')],
         [('t', 'dly', 'DLY'), ('k', 'DTIME'), ('k', 'DFB'), ('k', 'HALO'), ('k', 'DMIX')],
-        [('t', 'rev', 'REV'), ('k', 'RMIX'), ('k', 'RDEPTH'), ('k', 'RTONE'), ('k', 'HIZAMT')],
+        [('t', 'rev', 'REV'), ('k', 'RMIX'), ('k', 'RDEPTH'), ('k', 'RTONE'), ('t', 'hiz', 'HIZ')],
     ]
     for r, row in enumerate(rows):
-        for c, it in enumerate(row):
+        for c, it in enumerate(row or []):
+            if it is None: continue
             tone.append(ctoggle(it[1], it[1], P[it[2]], c, r) if it[0] == 't' else cknob(it[1].lower(), P[it[1]], c, r))
 
     # ---- PEDALS
-    ped = [bg(), header('hdr', 'PEDALS  /  PRECISION DRIVE - COMPRESSOR - OCTAVER - ANGRY ORANGE - SUPER RODENT', 1200),
-           ctoggle('boost', 'boost', P['BOOST'], 0, 0), cknob('pd volume', P['BGAIN'], 1, 0), cknob('pd drive', P['BDRIVE'], 2, 0),
-           cknob('pd attack', P['BVOICE'], 3, 0), cknob('pd bright', P['BBRIGHT'], 4, 0),
-           ctoggle('comp', 'comp', P['COMPON'], 0, 1), cknob('comp amt', P['COMP'], 1, 1), cknob('pd gate', P['BGATE'], 2, 1),
-           ctoggle('oct', 'oct', P['OCT'], 0, 2), cknob('dry', P['ODIR'], 1, 2), cknob('down', P['OCT1'], 2, 2), cknob('up', P['OCTUP'], 3, 2),
-           cknob('orange dist', P['ORDIST'], 1, 3), cknob('orange tone', P['ORTONE'], 2, 3), cknob('orange level', P['ORLVL'], 3, 3), cknob('orange gate', P['ORGATE'], 4, 3),
-           cknob('rodent gain', P['RATDIST'], 1, 4), cknob('rodent filter', P['RATFILT'], 2, 4), cknob('rodent level', P['RATLVL'], 3, 4), cknob('rodent gate', P['RATGATE'], 4, 4)]
-    for n, (col, row), i in (('poly', (4, 2), 0), ('orange', (0, 3), 1), ('rodent', (0, 4), 2)):
-        x, y = cell(col, row)
-        ped.append(button(f"mode {n}", f"mode_{n}", (x + 8, y + 22, 240, 64), P['OMODE'], i, 3))
+    ped = [bg(), header('hdr', 'PEDALS  /  FLUFF DRIVE - COMPRESSOR - OCTAVER - ANGRY ORANGE', 1200),
+           ctoggle('fluff', 'boost', P['BOOST'], 0, 0), cknob('fluff drive', P['FDRIVE'], 1, 0), cknob('fluff tone', P['FTONE'], 2, 0),
+           cknob('fluff level', P['FLEVEL'], 3, 0), cknob('mid enhance', P['FMID'], 4, 0),
+           caption('cap mid', 'Mid Enhance', 0, 1), caption('cap low', 'Low Boost', 1, 1), caption('cap volt', 'Voltage', 2, 1), caption('cap gate', 'Gate', 3, 1)]
+    ped += switch('mid', 0, 1, P['FMIDPOS'], ('pre', 'off', 'post'))
+    ped += switch('low', 1, 1, P['FLOWB'], ('classic', 'lowb'))
+    ped += switch('volt', 2, 1, P['FVOLT'], ('v9', 'v18'))
+    ped += switch('fgate', 3, 1, P['FGATE'], ('gof', 'glow', 'ghigh'))
+    ped += [ctoggle('oct', 'oct', P['OCT'], 0, 2)]
+    x, y = cell(1, 2)
+    ped += [button('mode poly', 'mode_poly', (x + 8, y + 22, 118, 64), P['OMODE'], 0, 2), button('mode orange', 'mode_orange', (x + 130, y + 22, 118, 64), P['OMODE'], 1, 2),
+            cknob('dry', P['ODIR'], 2, 2), cknob('down', P['OCT1'], 3, 2), cknob('up', P['OCTUP'], 4, 2),
+            ctoggle('comp', 'comp', P['COMPON'], 0, 3), cknob('comp amt', P['COMP'], 1, 3),
+            caption('cap orange', 'Angry Orange', 0, 4),
+            cknob('orange dist', P['ORDIST'], 1, 4), cknob('orange tone', P['ORTONE'], 2, 4), cknob('orange level', P['ORLVL'], 3, 4), cknob('orange gate', P['ORGATE'], 4, 4)]
 
     defs = compact_def(json.load(open(os.path.join(HERE, 'ui_defs.json'))))
-    repl = [{"key": f"Parameter {P['TONE']}", "value": ["REKT", "ALT", "SLO", "CLEAN"]},
-            {"key": f"Parameter {P['OMODE']}", "value": ["POLY", "ORANGE", "RODENT"]},
-            {"key": f"Parameter {P['NOTE']}", "value": ["--", "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]}]
+    repl = []   # every read-out (note, cents, ...) is plain parameter text from the plugin
     tabs = [tab('AMP', 0, amp), tab('TONE + FX', 1, tone, TONE_BANKS), tab('PEDALS', 2, ped, PEDAL_BANKS)]
     return {"pageData": {"version": 1, "componentDefinitions": defs, "replacementStrings": repl,
                          "info": {"version": 1, "type": "CompleteDescription"}, "tabs": tabs}}
@@ -172,12 +195,11 @@ def qlinks():
             for i, n in enumerate(names): r["Q-Links"][f"Q-Link {b * 4 + i + 1}"] = P[n]
         return r
     screen = [row(1, []),
-              row(2, ['DRIVE', 'BASS', 'TREB', 'LEVEL', 'RADMIX', 'RADRATE', 'RADDEPTH', 'INGAIN',
-                      'DTIME', 'DFB', 'HALO', 'DMIX', 'RMIX', 'RDEPTH', 'RTONE', 'HIZAMT']),
-              bank_row(3, [['BGAIN', 'BDRIVE', 'BVOICE', 'BBRIGHT'], ['ODIR', 'OCT1', 'OCTUP'],
-                          ['ORDIST', 'ORTONE', 'ORLVL', 'ORGATE'], ['RATDIST', 'RATFILT', 'RATLVL', 'RATGATE']])]
-    prog = ['DRIVE', 'BASS', 'TREB', 'LEVEL', 'RADMIX', 'RADRATE', 'DTIME', 'DMIX',
-            'RMIX', 'RDEPTH', 'BGAIN', 'OCT1', 'OCTUP', 'ODIR', 'COMP', 'INGAIN']
+              bank_row(2, [['DRIVE', 'BASS', 'MID', 'TREB'], ['VOL', 'GTHR', 'INGAIN', 'HIZAMT'], ['RADMIX', 'RADRATE', 'RADDEPTH'],
+                           ['DTIME', 'DFB', 'HALO', 'DMIX']]),
+              bank_row(3, [['FDRIVE', 'FTONE', 'FLEVEL', 'FMID'], ['ODIR', 'OCT1', 'OCTUP'], ['COMP'], ['ORDIST', 'ORTONE', 'ORLVL', 'ORGATE']])]
+    prog = ['DRIVE', 'BASS', 'TREB', 'VOL', 'RADMIX', 'RADRATE', 'DTIME', 'DMIX',
+            'RMIX', 'RDEPTH', 'FLEVEL', 'OCT1', 'OCTUP', 'ODIR', 'COMP', 'INGAIN']
     return {"version": 4, "info": {"version": 1, "type": "CompleteDescription"},
             "Screen Mode Q-Links": {"version": 4, "map": screen},
             "Program Mode Q-Links": {f"Q-Link {i}": P[n] for i, n in enumerate(prog, 1)}}

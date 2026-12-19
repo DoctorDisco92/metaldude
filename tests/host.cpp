@@ -1,6 +1,6 @@
 // Tiny VST2 host for offline testing: loads the plugin through its real
 // VSTPluginMain entry point and drives it in MPC-sized blocks.
-//   host lib.so in.f32 out.f32 sr [-b block] [-l] [-p log.txt] [idx=value ...]
+//   host lib.so in.f32 out.f32 sr [-b block] [-l] [-p log.txt] [-t note,cents,strobe idx] [idx=value ...]
 // in.f32  : mono float32 (fed to both channels, or left only with -l)
 // out.f32 : stereo interleaved float32
 // idx=value are normalised (0..1) parameter values; "prog=N" selects a program.
@@ -11,10 +11,11 @@
 #include <string.h>
 #include <vector>
 
-static int nAuto[3], nUpdate; static float lastAuto[3];
+static int nAuto[3], nUpdate, nOther, tIdx[3] = { 7, 8, 9 }; static float lastAuto[3];
 static iptr hostCb(AEffect*, i32 op, i32 index, iptr, void*, float opt)
 {
-    if (op == 0 && index >= 37 && index <= 39) { nAuto[index - 37]++; lastAuto[index - 37] = opt; }
+    for (int k = 0; k < 3; ++k) if (op == 0 && index == tIdx[k]) { nAuto[k]++; lastAuto[k] = opt; }
+    if (op == 0 && index != tIdx[0] && index != tIdx[1] && index != tIdx[2]) nOther++;
     if (op == 42) nUpdate++;
     return 0;
 }
@@ -37,6 +38,7 @@ int main(int argc, char** argv)
         if (!strcmp(argv[i], "-b")) block = atoi(argv[++i]);
         else if (!strcmp(argv[i], "-l")) leftOnly = true;
         else if (!strcmp(argv[i], "-p")) plog = argv[++i];
+        else if (!strcmp(argv[i], "-t")) sscanf(argv[++i], "%d,%d,%d", &tIdx[0], &tIdx[1], &tIdx[2]);
         else if (!strncmp(argv[i], "prog=", 5)) prog = atoi(argv[i] + 5);
         else { int idx; float v; if (sscanf(argv[i], "%d=%f", &idx, &v) == 2) sets.push_back({ idx, v }); }
     }
@@ -60,18 +62,22 @@ int main(int argc, char** argv)
         float* ins[2] = { il.data(), ir.data() }; float* outs[2] = { ol.data(), orr.data() };
         fx->processReplacing(fx, ins, outs, m);
         for (int i = 0; i < m; ++i) { out[2 * (p + i)] = ol[i]; out[2 * (p + i) + 1] = orr[i]; }
-        if (lg) fprintf(lg, "%ld %f %f %f\n", p, fx->getParameter(fx, 37), fx->getParameter(fx, 38), fx->getParameter(fx, 39));
+        if (lg) fprintf(lg, "%ld %f %f %f\n", p, fx->getParameter(fx, tIdx[0]), fx->getParameter(fx, tIdx[1]), fx->getParameter(fx, tIdx[2]));
     }
     if (lg) fclose(lg);
     if (getenv("MG_HOSTLOG"))
     {
         FILE* hl = fopen(getenv("MG_HOSTLOG"), "w");
-        fprintf(hl, "%d %d %d %d %f %f\n", nAuto[0], nAuto[1], nAuto[2], nUpdate, lastAuto[0], lastAuto[1]); fclose(hl);
+        fprintf(hl, "%d %d %d %d %f %f %d\n", nAuto[0], nAuto[1], nAuto[2], nUpdate, lastAuto[0], lastAuto[1], nOther); fclose(hl);
     }
     f = fopen(argv[3], "wb"); fwrite(out.data(), 4, out.size(), f); fclose(f);
     char buf[64];
-    // display strings as the host would show them
-    for (int i = 0; i < fx->numParams && argc > 99; ++i) { fx->dispatcher(fx, effGetParamDisplay, i, 0, buf, 0); }
+    if (getenv("MG_DISPLAY"))
+    {
+        FILE* dl = fopen(getenv("MG_DISPLAY"), "w");
+        for (int i = 0; i < fx->numParams; ++i) { buf[0] = 0; fx->dispatcher(fx, effGetParamDisplay, i, 0, buf, 0); fprintf(dl, "%d|%s\n", i, buf); }
+        fclose(dl);
+    }
     fx->dispatcher(fx, effClose, 0, 0, 0, 0);
     return 0;
 }
