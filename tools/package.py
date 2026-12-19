@@ -5,7 +5,7 @@ import json, os, shutil, subprocess, sys, zipfile, tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'tools'))
 from params import P
-VER = '1.3.0'
+VER = '1.4.0'
 NAME = 'Doctor Disco - VST - MetalGuy'
 
 
@@ -23,7 +23,7 @@ def main():
             "knobs": [{"parameter": P['FDRIVE'], "label": "Fluff Drive"}, {"parameter": P['FLEVEL'], "label": "Fluff Level"}, {"parameter": P['COMP'], "label": "Comp"}],
             "shiftKnobs": [{"parameter": P['DTIME'], "label": "Dly Time"}, {"parameter": P['RMIX'], "label": "Rev Mix"}, {"parameter": P['TONE'], "label": "Tone"}],
             "file32": "VST/metalguy-arm32.so", "file64": "VST/metalguy-arm64.so",
-            "description": "MetalGuy: Rockman X100 style insert processor. Chain: Hi-Z > gate > compressor > octaver (poly, or Angry Orange style distortion) > Fluff Drive style pedal > amp (REV/NU/FRIED/CLEAN) > cab > RAD chorus > Halo delay > WET reverb, plus a strobe tuner.",
+            "description": "MetalGuy: Rockman X100 style insert processor. Chain: Hi-Z > gate > compressor > octaver (poly, or Angry Orange style distortion) > Fluff Drive style pedal > amp (DIRTY with CUT switch, or CLEAN) > cab > RAD chorus > Halo delay > Nocturne style reverb (nocturne, plate, spring), plus a strobe tuner.",
             "author": "Doctor Disco", "url": "https://github.com/DoctorDisco92/metalguy", "license": "MIT"}
     json.dump(meta, open(os.path.join(top, 'plugin.json'), 'w'), indent=2)
     open(os.path.join(top, 'version.xml'), 'w').write(

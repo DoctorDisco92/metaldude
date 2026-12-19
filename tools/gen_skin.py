@@ -255,7 +255,7 @@ def make_panel():
     img = img.convert('RGBA')
     lg = logo(width=620)
     img.alpha_composite(lg, ((W - lg.width) // 2, PLATE_Y - 6))
-    for txt, cx in (('FLUFF', 195), ('RAD', 1085)):
+    for txt, cx in (('CLEAN', 195), ('DIRTY', 1085)):
         lab = small_label(txt, fs=30)
         img.alpha_composite(lab, (cx - lab.width // 2, 360))
     return rounded_frame(img.convert('RGB'))
@@ -287,7 +287,7 @@ def make_strobe():
 
 LABELS = {
     # AMP page, tone group (300x64)
-    'tone_rev': 'REV', 'tone_nu': 'NU', 'tone_fried': 'FRIED', 'tone_clean': 'CLEAN',
+    'tone_dirty': 'DIRTY', 'tone_clean': 'CLEAN',
 }
 
 
@@ -306,7 +306,7 @@ def build(outdir):
     for key, txt in (('top_rad', 'RAD'), ('top_oct', 'OCT'), ('top_dly', 'DLY'), ('top_verb', 'VERB')):
         for on in (False, True):
             save(stamped(txt, (200, 64), fs=40, spacing=6, on=on), outdir, f'{key}_{"on" if on else "off"}.png')
-    for key, txt in (('amp', 'AMP'), ('cab', 'CAB'), ('hiz', 'HI-Z'), ('gate', 'GATE'), ('boost', 'FLUFF'), ('comp', 'COMP'),
+    for key, txt in (('amp', 'AMP'), ('cab', 'CAB'), ('hiz', 'HI-Z'), ('gate', 'GATE'), ('boost', 'FLUFF'), ('cut', 'CUT'), ('comp', 'COMP'),
                      ('oct', 'OCTAVER'), ('rad', 'RAD'), ('dly', 'DELAY'), ('rev', 'REVERB'), ('tuner', 'TUNER')):
         for on in (False, True):
             save(stamped(txt, (220, 64), fs=26 if len(txt) > 6 else (30 if len(txt) > 5 else (34 if len(txt) == 5 else 40)), spacing=3 if len(txt) > 6 else 6, on=on), outdir, f'tog_{key}_{"on" if on else "off"}.png')
@@ -317,10 +317,11 @@ def build(outdir):
     for key, txt, w, fs, sp in (('pre', 'PRE', 78, 28, 3), ('off', 'OFF', 78, 28, 3), ('post', 'POST', 78, 24, 2),
                                 ('classic', 'CLASSIC', 118, 22, 2), ('lowb', 'LOW BOOST', 118, 16, 0),
                                 ('v9', '9V', 118, 34, 4), ('v18', '18V', 118, 34, 4),
-                                ('gof', 'OFF', 78, 28, 3), ('glow', 'LOW', 78, 28, 3), ('ghigh', 'HIGH', 78, 24, 2)):
+                                ('gof', 'OFF', 78, 28, 3), ('glow', 'LOW', 78, 28, 3), ('ghigh', 'HIGH', 78, 24, 2),
+                                ('rnoct', 'NOCT', 78, 20, 1), ('rplate', 'PLATE', 78, 19, 0), ('rspring', 'SPRING', 78, 16, 0)):
         for on in (False, True):
             save(stamped(txt, (w, 64), fs=fs, spacing=sp, on=on, led=False), outdir, f'sw_{key}_{"on" if on else "off"}.png')
-    for key in ('boost', 'rad'):
+    for key in ('clean', 'dirty'):
         for on in (False, True):
             save(footswitch(on), outdir, f'foot_{key}_{"on" if on else "off"}.png')
 

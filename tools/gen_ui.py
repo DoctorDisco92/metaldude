@@ -75,7 +75,7 @@ def bank(col, row, n):
     return f"{col * CW + 2} {34 + row * CH + 2} {n * CW - 4} 105"
 
 
-TONE_BANKS = [bank(1, 0, 4), bank(1, 1, 4), bank(1, 2, 3), bank(1, 3, 4)]
+TONE_BANKS = [bank(1, 0, 4), bank(1, 1, 4), bank(1, 3, 4), bank(1, 4, 4)]
 PEDAL_BANKS = [bank(1, 0, 4), bank(2, 2, 3), bank(1, 3, 1), bank(1, 4, 4)]
 
 
@@ -125,12 +125,14 @@ def build():
     bg = lambda: image('bg', 'dark.png', (0, 0, 1280, 628))
     # ---- AMP (the pedal face, with the strobe tuner in the middle)
     amp = [image('panel', 'panel.png', (0, 0, 1280, 628))]
-    for i, n in enumerate(('rev', 'nu', 'fried', 'clean')):
-        amp.append(button(f"tone {n}", f"tone_{n}", (48, 22 + 78 * i, 300, 64), P['TONE'], i, 4))
+    for i, n in enumerate(('dirty', 'clean')):
+        amp.append(button(f"tone {n}", f"tone_{n}", (48, 22 + 78 * i, 300, 64), P['TONE'], i, 2))
+    amp.append(button('cut', 'tog_cut', (88, 22 + 78 * 2, 220, 64), P['CUT']))
+    amp.append(button('fluff', 'tog_boost', (88, 22 + 78 * 3, 220, 64), P['BOOST']))
     for i, (n, pa) in enumerate((('rad', 'RAD'), ('oct', 'OCT'), ('dly', 'DLY'), ('verb', 'REV'))):
         amp.append(button(f"top {n}", f"top_{n}", (1042, 22 + 78 * i, 200, 64), P[pa]))
-    amp.append(button('foot boost', 'foot_boost', (110, 412, 170, 170), P['BOOST']))
-    amp.append(button('foot rad', 'foot_rad', (1000, 412, 170, 170), P['RAD']))
+    amp.append(button('foot clean', 'foot_clean', (110, 412, 170, 170), P['TONE'], 1, 2))
+    amp.append(button('foot dirty', 'foot_dirty', (1000, 412, 170, 170), P['TONE'], 0, 2))
     amp += [image('strobe frame', 'strobe_bg.png', (370, 24, 650, 186)),
             comp('strobe', 'Plotter', {"version": 1, "backgroundColour": "ff05080a", "lineColourStart": "ff4ef08c", "lineColourEnd": "ff4ef08c",
                                         "horizLineGradient": False, "lineWidth": 3.0, "fillColourStart": "004ef08c", "fillColourEnd": "004ef08c",
@@ -142,7 +144,7 @@ def build():
             button('tuner', 'tog_tuner', (792, 238, 220, 64), P['TUNER'])]
 
     # ---- TONE + FX.  Rows 0 and 1 edit the selected amp: the plugin keeps a separate set of values per amp and shows them here.
-    tone = [bg(), header('hdr', 'TONE + FX  /  AMP KNOBS ARE FOR THE SELECTED AMP - GATE - HI-Z - RAD - DELAY - REVERB')]
+    tone = [bg(), header('hdr', 'TONE + FX  /  AMP KNOBS ARE FOR THE SELECTED AMP - RAD - DELAY - REVERB')]
     tone.append(ctoggle('amp', 'amp', P['AMP'], 0, 0))
     tone.append(ctoggle('cab', 'cab', P['CAB'], 0, 1))
     for lab, key, col, row in (('drive', 'DRIVE', 1, 0), ('bass', 'BASS', 2, 0), ('mid', 'MID', 3, 0), ('treble', 'TREB', 4, 0),
@@ -153,7 +155,7 @@ def build():
         [None, None, None, ('k', 'INGAIN'), ('k', 'HIZAMT')],
         [('t', 'rad', 'RAD'), ('k', 'RADMIX'), ('k', 'RADRATE'), ('k', 'RADDEPTH'), ('t', 'gate', 'GATE')],
         [('t', 'dly', 'DLY'), ('k', 'DTIME'), ('k', 'DFB'), ('k', 'HALO'), ('k', 'DMIX')],
-        [('t', 'rev', 'REV'), ('k', 'RMIX'), ('k', 'RDEPTH'), ('k', 'RTONE'), ('t', 'hiz', 'HIZ')],
+        [('t', 'rev', 'REV'), ('k', 'RMIX'), ('k', 'RDECAY'), ('k', 'RTONE'), ('k', 'RMOD')],
     ]
     for r, row in enumerate(rows):
         for c, it in enumerate(row or []):
@@ -161,7 +163,7 @@ def build():
             tone.append(ctoggle(it[1], it[1], P[it[2]], c, r) if it[0] == 't' else cknob(it[1].lower(), P[it[1]], c, r))
 
     # ---- PEDALS
-    ped = [bg(), header('hdr', 'PEDALS  /  FLUFF DRIVE - COMPRESSOR - OCTAVER - ANGRY ORANGE', 1200),
+    ped = [bg(), header('hdr', 'PEDALS  /  FLUFF DRIVE - OCTAVER - COMPRESSOR - REVERB MODE, HPF, PRE-DELAY - HI-Z - ANGRY ORANGE', 1200),
            ctoggle('fluff', 'boost', P['BOOST'], 0, 0), cknob('fluff drive', P['FDRIVE'], 1, 0), cknob('fluff tone', P['FTONE'], 2, 0),
            cknob('fluff level', P['FLEVEL'], 3, 0), cknob('mid enhance', P['FMID'], 4, 0),
            caption('cap mid', 'Mid Enhance', 0, 1), caption('cap low', 'Low Boost', 1, 1), caption('cap volt', 'Voltage', 2, 1), caption('cap gate', 'Gate', 3, 1)]
@@ -169,12 +171,14 @@ def build():
     ped += switch('low', 1, 1, P['FLOWB'], ('classic', 'lowb'))
     ped += switch('volt', 2, 1, P['FVOLT'], ('v9', 'v18'))
     ped += switch('fgate', 3, 1, P['FGATE'], ('gof', 'glow', 'ghigh'))
+    ped += switch('rmode', 2, 3, P['RMODE'], ('rnoct', 'rplate', 'rspring'))
     ped += [ctoggle('oct', 'oct', P['OCT'], 0, 2)]
     x, y = cell(1, 2)
     ped += [button('mode poly', 'mode_poly', (x + 8, y + 22, 118, 64), P['OMODE'], 0, 2), button('mode orange', 'mode_orange', (x + 130, y + 22, 118, 64), P['OMODE'], 1, 2),
             cknob('dry', P['ODIR'], 2, 2), cknob('down', P['OCT1'], 3, 2), cknob('up', P['OCTUP'], 4, 2),
             ctoggle('comp', 'comp', P['COMPON'], 0, 3), cknob('comp amt', P['COMP'], 1, 3),
-            caption('cap orange', 'Angry Orange', 0, 4),
+            caption('cap rmode', 'Reverb Mode', 2, 3), cknob('rev hpf', P['RHPF'], 3, 3), cknob('rev pre', P['RPRE'], 4, 3),
+            ctoggle('hiz', 'hiz', P['HIZ'], 0, 4),
             cknob('orange dist', P['ORDIST'], 1, 4), cknob('orange tone', P['ORTONE'], 2, 4), cknob('orange level', P['ORLVL'], 3, 4), cknob('orange gate', P['ORGATE'], 4, 4)]
 
     defs = compact_def(json.load(open(os.path.join(HERE, 'ui_defs.json'))))
@@ -195,11 +199,11 @@ def qlinks():
             for i, n in enumerate(names): r["Q-Links"][f"Q-Link {b * 4 + i + 1}"] = P[n]
         return r
     screen = [row(1, []),
-              bank_row(2, [['DRIVE', 'BASS', 'MID', 'TREB'], ['VOL', 'GTHR', 'INGAIN', 'HIZAMT'], ['RADMIX', 'RADRATE', 'RADDEPTH'],
-                           ['DTIME', 'DFB', 'HALO', 'DMIX']]),
+              bank_row(2, [['DRIVE', 'BASS', 'MID', 'TREB'], ['VOL', 'GTHR', 'INGAIN', 'HIZAMT'], ['DTIME', 'DFB', 'HALO', 'DMIX'],
+                           ['RMIX', 'RDECAY', 'RTONE', 'RMOD']]),
               bank_row(3, [['FDRIVE', 'FTONE', 'FLEVEL', 'FMID'], ['ODIR', 'OCT1', 'OCTUP'], ['COMP'], ['ORDIST', 'ORTONE', 'ORLVL', 'ORGATE']])]
     prog = ['DRIVE', 'BASS', 'TREB', 'VOL', 'RADMIX', 'RADRATE', 'DTIME', 'DMIX',
-            'RMIX', 'RDEPTH', 'FLEVEL', 'OCT1', 'OCTUP', 'ODIR', 'COMP', 'INGAIN']
+            'RMIX', 'RDECAY', 'FLEVEL', 'OCT1', 'OCTUP', 'ODIR', 'COMP', 'INGAIN']
     return {"version": 4, "info": {"version": 1, "type": "CompleteDescription"},
             "Screen Mode Q-Links": {"version": 4, "map": screen},
             "Program Mode Q-Links": {f"Q-Link {i}": P[n] for i, n in enumerate(prog, 1)}}

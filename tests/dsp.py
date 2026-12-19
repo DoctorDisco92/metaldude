@@ -8,7 +8,7 @@ SR = 44100
 # parameter indices come from the Param enum in src/metalguy.cpp
 sys.path.insert(0, os.path.join(ROOT, 'tools'))
 from params import P, COUNT
-# per-amp knobs: DRIVE/BASS/MID/TREB/VOL/GTHR address the amp selected by TONE (REV 0, NU 1/3, FRIED 2/3, CLEAN 1);
+# per-amp knobs: DRIVE/BASS/MID/TREB/VOL/GTHR address the amp selected by TONE (DIRTY 0, CLEAN 1);
 # the explicit DRIVE0..GTHR3 names always work too.
 _CHAN = dict(DRIVE='DRIVE', BASS='BASS', MID='MID', TREB='TREB', VOL='VOL', LEVEL='VOL', GTHR='GTHR')
 
@@ -22,7 +22,7 @@ def run(x, params=None, sr=SR, block=128, left_only=False, prog=None, log=False,
     if log: args += ['-p', fl]
     if prog is not None: args.append('prog=%d' % prog)
     params = dict(params or {})
-    ch = int(round(params.get('TONE', 0.0) * 3))
+    ch = int(round(params.get('TONE', 0.0) * 1))
     for k, v in params.items():
         if k.startswith('@'): k = k[1:]          # raw index: the selected-amp knob itself
         elif k in _CHAN: k = '%s%d' % (_CHAN[k], ch)

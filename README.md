@@ -5,7 +5,7 @@ Freestanding build: no libc, no external dependencies.
 
 ## Signal chain
 
-`Hi-Z > Gate > Compressor > Octaver > Fluff Drive > Amp > Cab > RAD chorus > Halo delay > WET reverb`
+`Hi-Z > Gate > Compressor > Octaver > Fluff Drive > Amp > Cab > RAD chorus > Halo delay > Nocturne style reverb`
 
 The strobe tuner taps the signal after the Hi-Z EQ and mutes the output while it is on.
 
@@ -13,7 +13,7 @@ The screen uses three tabs (**AMP** with the tuner, **TONE + FX**, **PEDALS**); 
 
 | Section | What it is |
 |---|---|
-| Amps | **REV** (Revv Generator MK3 red channel style), **NU** (early 2000s hard rock / nu metal), **FRIED** (Friedman BE/HBE style), **CLEAN** (Rockman X100 CLN2). Every amp has its own Drive, Bass, Mid, Treble, Volume and noise gate threshold; the gate is keyed from the guitar input, not the amp. The cab is a modeled slanted 4x12 (V30 and Greenback style blend, Friedman two-mic technique), not an IR. Gain stages run 4x oversampled. |
+| Amps | **DIRTY** (early 2000s hard rock / nu metal) with a **CUT** switch (Revv style: pushes the upper mids and presence so it cuts through and sounds brighter), and **CLEAN** (Rockman X100 CLN2). Each amp has its own Drive, Bass, Mid, Treble, Volume and noise gate threshold; the gate is keyed from the guitar input, not the amp. The two front footswitches select CLEAN and DIRTY. The cab is a modeled slanted 4x12 (V30 and Greenback style blend, Friedman two-mic technique), not an IR. Gain stages run 4x oversampled. |
 | Hi-Z | Adds instrument-level gain and restores the top end a pickup loses into a line input. |
 | Gate | Look-ahead noise gate with threshold and release. |
 | Compressor | One knob (threshold, ratio and make-up move together). |
@@ -21,12 +21,12 @@ The screen uses three tabs (**AMP** with the tuner, **TONE + FX**, **PEDALS**); 
 | Fluff Drive | Warm Audio Fluff Drive style modded screamer: Drive, Tone, Level, Mid Enhance with a Pre / Off / Post switch, Low Boost switch (Classic / Low Boost), 9V / 18V switch and a Gate switch (Off / Low / High). |
 | RAD | Rockman style stereo chorus. |
 | Delay | Keeley Halo style dual-voice delay. |
-| Reverb | Neunaber WET v3 style plate with Depth, Mix and Tone. |
+| Reverb | Keeley Nocturne style with three algorithms: **NOCTURNE** (long, modulated, with distinct echoes), **PLATE** and **SPRING**. Mix, Decay, Tone and Mod, plus the pedal's alternate functions as knobs: input high-pass (HPF) and Pre-Delay. |
 | Tuner | Strobe display on the AMP page. |
 
 ## Install
 
-1. Download `release/MetalGuy-1.3.0.zip` (or `MetalGuy-1.3.0-mpc-sdk.zip`, the single-folder format open-mpc uses) and unzip it.
+1. Download `release/MetalGuy-1.4.0.zip` (or `MetalGuy-1.4.0-mpc-sdk.zip`, the single-folder format open-mpc uses) and unzip it.
 2. Copy the `VST2 Plugins/Doctor Disco - VST - MetalGuy` folder into the `VST2 Plugins` folder on your MPC's storage, following the same layout as your other external plugins.
 3. Restart the MPC and add **MetalGuy** as an insert.
 
@@ -36,7 +36,7 @@ Needs clang + lld. `./build.sh` builds ARM32 and ARM64 `.so` files and a native 
 
 ## Honest status
 
-- Run on an MPC Key 37 (1.1.0; 1.3.0 is a test build). No other models have been tried. The DSP also has 131 automated checks in a native test host.
+- Run on an MPC Key 37 (1.3.0 tested; 1.4.0 is a test build). No other models have been tried. The DSP also has automated checks (see `tests/run_tests.py`) in a native test host.
 - The plugin folder layout, `plugin.json`, and skin/Q-Link JSON are modeled on an earlier working plugin, not verified against an official spec, and no `version.xml` is included. The open-mpc catalog tooling generates its own packaging and may need adjustments.
 - The strobe display refresh depends on how often the MPC polls parameters.
 - The octaver uses time-domain pitch shifting: good on chords, slightly artifacty on the lowest notes.

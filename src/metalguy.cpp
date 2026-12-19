@@ -10,7 +10,7 @@
 //      1.5 ms look-ahead, own threshold per amp) -> compressor -> octaver
 //      -> Fluff Drive style pedal -> amp (4x oversampled gain stages, per-amp
 //      bass/mid/treble, power amp) -> speaker cab -> RAD chorus -> Halo delay
-//      -> WET reverb -> volume
+//      -> Nocturne style reverb (nocturne, plate, spring) -> volume
 //
 // SPDX-License-Identifier: MIT
 
@@ -493,26 +493,14 @@ struct Voice
     float pwrK;                                 // power amp drive scale: lower = more linear, so the tone stack keeps its authority
 };
 
-// Channel order matches the Tone parameter: 0 REV, 1 NU, 2 FRIED, 3 CLEAN.
-const Voice kVoice[4] = {
-    // REV - Revv Generator MK3, red channel: saturated, tight and thick, mid forward, modern
-    { 170.f, 900.f, 5.f, 0.7f,
-      0.f, 4, {13.f, 10.f, 7.f, 4.5f}, {0.14f, 0.10f, 0.07f, 0.04f},
-      {160.f, 130.f, 100.f, 80.f}, {11000.f, 10000.f, 9000.f, 8500.f},
-      300.f, -3.5f, 1000.f, 2.5f, 0.8f, 110.f, 0.5f, 2900.f, 8.0f, 1.4f,
-      8400.f, 0.f, -12.5f, 77.1f, 0.4f },
-    // NU - early 2000s hard rock / nu metal: scooped, chunky, big low end, bright bite
+// Channel order matches the Tone parameter: 0 DIRTY, 1 CLEAN.
+const Voice kVoice[2] = {
+    // DIRTY - early 2000s hard rock / nu metal: scooped, chunky, big low end, bright bite (CUT switch adds the Revv style mid push)
     { 110.f, 1500.f, 2.f, 0.6f,
       0.f, 3, {12.f, 8.f, 5.f, 0.f}, {0.12f, 0.08f, 0.05f, 0.f},
       {100.f, 90.f, 70.f, 0.f}, {12500.f, 11000.f, 10000.f, 0.f},
       230.f, -1.5f, 700.f, -5.0f, 0.9f, 100.f, 4.5f, 2800.f, 7.5f, 1.2f,
       8800.f, 0.f, -11.4f, 129.8f, 0.4f },
-    // FRIED - Friedman BE/HBE style: hot-rodded plexi, very saturated but tight and articulate
-    { 150.f, 1400.f, 4.5f, 0.7f,
-      0.f, 4, {12.f, 9.f, 6.f, 4.f}, {0.10f, 0.08f, 0.05f, 0.03f},
-      {140.f, 120.f, 100.f, 80.f}, {13000.f, 12000.f, 11000.f, 10000.f},
-      330.f, -3.0f, 1600.f, 3.5f, 0.9f, 120.f, -0.5f, 3000.f, 8.0f, 1.3f,
-      9000.f, 0.f, -13.7f, 96.2f, 0.4f },
     // CLEAN - Rockman X100 CLN2: bright, squashed, glassy
     { 130.f, 2800.f, 4.f, 0.6f,
       -10.f, 1, {1.1f, 0.f, 0.f, 0.f}, {0.02f, 0.f, 0.f, 0.f},
@@ -559,18 +547,25 @@ struct Cab
 struct Amp
 {
     Cab cab;
-    BQ inHp, preEq, mud, mid, bass, treb;
+    BQ inHp, preEq, mud, mid, bass, treb, cutPk, cutSh; bool cutOn;
     OS4 os; BQ cHp[4]; OP cLp[4];   // gain stages run at 4x
     Smooth pre, ampM, cabM; int tone; float sr, env, aAtk, aRel;
 
     void prepare(float sr_)
     {
         sr = sr_;
-        inHp.init(); preEq.init(); mud.init(); mid.init(); bass.init(); treb.init(); cab.init(sr);
+        inHp.init(); preEq.init(); mud.init(); mid.init(); bass.init(); treb.init(); cutPk.init(); cutSh.init(); cutOn = false; setCut(false); cab.init(sr);
         os.init(sr);
         env = 0.f; aAtk = opCoef(9.f, sr); aRel = opCoef(220.f, sr);
         for (int i = 0; i < 4; ++i) { cHp[i].init(); cLp[i].y = 0.f; cLp[i].a = 0.5f; }
         pre.init(1.f, 12.f, sr); ampM.init(1.f, 12.f, sr); cabM.init(1.f, 12.f, sr); tone = -1;
+    }
+    // Revv style CUT: pushes the upper mids and presence so the amp cuts through and sounds brighter.
+    void setCut(bool on)
+    {
+        cutOn = on;
+        cutPk.c = bqPeak(2100.f, 0.8f, on ? 5.5f : 0.f, sr);
+        cutSh.c = bqHighShelf(4200.f, on ? 4.5f : 0.f, sr);
     }
     void setVoice(int t, float bassK, float midK, float trebK)
     {
@@ -605,6 +600,7 @@ struct Amp
         });
         // tone stack + power amp + cabinet
         y = treb.run(bass.run(mid.run(mud.run(y))));
+        if (cutOn) y = cutSh.run(cutPk.run(y));
         { const float pk = v.pwr * v.pwrK; y = ftanh(y * pk) * (1.f / pk); }
         const float yc = cab.run(y);
         const float cm = cabM.tick(), am = ampM.tick();
@@ -804,9 +800,15 @@ struct Tuner
 };
 
 // ===========================================================================
-// WET reverb - smooth, pad-like modulated plate in the spirit of the
-// Neunaber Wet v3: three controls (Mix, Depth, Tone), a long fixed pre-delay
-// and gentle modulation. Dattorro-topology plate; never goes fully wet.
+// Reverb in the spirit of the Keeley Nocturne: three algorithms (NOCTURNE,
+// PLATE, SPRING) with Mix, Decay, Tone and Mod, plus the pedal's alternate
+// functions as their own controls: a high-pass on the reverb input and a
+// pre-delay. Models, not captures.
+//   PLATE:     Dattorro plate, bright, light modulation.
+//   NOCTURNE:  the same tank, longer and heavily modulated, with distinct
+//              echoes blended into the tail.
+//   SPRING:    two springs, each a feedback loop with a dispersion chain
+//              (the high frequencies arrive first, which gives the drip/boing).
 // ===========================================================================
 template <int N> inline float apass(DL<N>& d, float x, float len, float g)
 {
@@ -815,58 +817,109 @@ template <int N> inline float apass(DL<N>& d, float x, float len, float g)
     return dd + g * v;
 }
 
+struct Spring
+{
+    enum { NAP = 32 };
+    DL<8192> d; float z[NAP]; OP lp; float ph;
+    void clear() { d.clear(); for (int i = 0; i < NAP; ++i) z[i] = 0.f; lp.y = 0.f; }
+    inline float run(float x, float fbk, float a, float len)
+    {
+        float y = d.tap(len);
+        for (int k = 0; k < NAP; ++k) { const float o = -a * y + z[k]; z[k] = y + a * o; y = o; }
+        y = lp.run(y);
+        d.push(x + fbk * y);
+        return y;
+    }
+};
+
 struct Reverb
 {
-    DL<4096> pre, i0, i1, i2, i3, m0, m1;
+    DL<16384> pre; DL<4096> i0, i1, i2, i3, m0, m1;
     DL<16384> dl1, al2, dl2, dr1, ar2, dr2;
-    OP bw, dampL, dampR; Smooth inG, decayS;
-    float r, lOut, rOut, la, lb, cTone, sr;
+    DL<32768> echo;
+    Spring sp[2];
+    OP bw, dampL, dampR; BQ hp; Smooth inG, decayS;
+    float r, lOut, rOut, la, lb, sr, cTone, cHpf; int cMode;
 
     void prepare(float rate)
     {
         sr = rate; r = rate / 29761.f;
         pre.clear(); i0.clear(); i1.clear(); i2.clear(); i3.clear(); m0.clear(); m1.clear();
-        dl1.clear(); al2.clear(); dl2.clear(); dr1.clear(); ar2.clear(); dr2.clear();
-        bw.y = dampL.y = dampR.y = 0.f; lOut = rOut = 0.f; la = 0.f; lb = 0.37f; cTone = -1.f;
+        dl1.clear(); al2.clear(); dl2.clear(); dr1.clear(); ar2.clear(); dr2.clear(); echo.clear();
+        sp[0].clear(); sp[1].clear(); sp[0].ph = 0.f; sp[1].ph = 0.37f;
+        bw.y = dampL.y = dampR.y = 0.f; lOut = rOut = 0.f; la = 0.f; lb = 0.37f; cTone = -1.f; cHpf = -1.f; cMode = -1;
+        hp.init();
         inG.init(0.f, 25.f, rate); decayS.init(0.5f, 60.f, rate);
     }
-    inline void run(float& L, float& R, bool on, float mix, float depth, float tone)
+    // mode 0 NOCTURNE, 1 PLATE, 2 SPRING
+    inline void run(float& L, float& R, bool on, int mode, float mix, float decayK, float tone, float mod, float hpfHz, float preMs)
     {
-        if (tone != cTone)
+        if (tone != cTone || mode != cMode)
         {
-            cTone = tone; const float fc = 1000.f * exp2_(tone * 3.6f);
-            dampL.set(fc, sr); dampR.set(fc, sr); bw.set(fc * 3.f > sr * 0.4f ? sr * 0.4f : fc * 3.f, sr);
+            cTone = tone; cMode = mode;
+            const float fc = mode == 1 ? 1800.f * exp2_(tone * 2.8f) : (mode == 0 ? 1100.f * exp2_(tone * 3.4f) : 900.f * exp2_(tone * 3.3f));
+            const float fm = fc > sr * 0.42f ? sr * 0.42f : fc;
+            dampL.set(fm, sr); dampR.set(fm, sr); sp[0].lp.set(fm, sr); sp[1].lp.set(fm, sr);
+            bw.set(fm * 3.f > sr * 0.4f ? sr * 0.4f : fm * 3.f, sr);
         }
+        if (hpfHz != cHpf) { cHpf = hpfHz; hp.c = bqHP(hpfHz, 0.7f, sr); }
         inG.t = on ? 1.f : 0.f; const float ig = inG.tick();
-        decayS.t = 0.30f + 0.54f * depth; const float decay = decayS.tick();
 
-        float x = (L + R) * 0.5f * ig;
-        float pd = pre.tap(0.035f * sr); pre.push(x);
-        x = bw.run(pd);
-        x = apass(i0, x, 142.f * r, 0.75f);  x = apass(i1, x, 107.f * r, 0.75f);
-        x = apass(i2, x, 379.f * r, 0.625f); x = apass(i3, x, 277.f * r, 0.625f);
+        float x = hp.run((L + R) * 0.5f * ig);
+        float pdl = preMs * 0.001f * sr; if (pdl < 1.f) pdl = 1.f; if (pdl > 16000.f) pdl = 16000.f;
+        const float pd = pre.tap(pdl); pre.push(x);
+        float wL, wR, wg;
 
-        la += 0.9f / sr; if (la >= 1.f) la -= 1.f;
-        lb += 1.1f / sr; if (lb >= 1.f) lb -= 1.f;
-        const float exc = 12.f * r;
-        // left tank
-        float v = apass(m0, x + decay * rOut + kDen, 672.f * r + exc * sin2pi(la), 0.7f);
-        float d1 = dl1.tap(4453.f * r); dl1.push(v);
-        float a = apass(al2, dampL.run(d1) * decay, 1800.f * r, 0.5f);
-        const float newL = dl2.tap(3720.f * r); dl2.push(a);
-        // right tank
-        v = apass(m1, x + decay * lOut + kDen, 908.f * r + exc * sin2pi(lb), 0.7f);
-        d1 = dr1.tap(4217.f * r); dr1.push(v);
-        a = apass(ar2, dampR.run(d1) * decay, 2656.f * r, 0.5f);
-        const float newR = dr2.tap(3163.f * r); dr2.push(a);
-        lOut = newL; rOut = newR;
+        if (mode == 2)
+        {
+            // two springs of slightly different length; mod moves their length and dispersion (the "boing")
+            const float fbk = 0.30f + 0.55f * decayK;
+            sp[0].ph += 0.55f / sr; if (sp[0].ph >= 1.f) sp[0].ph -= 1.f;
+            sp[1].ph += 0.71f / sr; if (sp[1].ph >= 1.f) sp[1].ph -= 1.f;
+            const float a = 0.52f + 0.20f * mod;
+            const float l0 = 0.0305f * sr * (1.f + 0.010f * mod * sin2pi(sp[0].ph));
+            const float l1 = 0.0391f * sr * (1.f + 0.013f * mod * sin2pi(sp[1].ph));
+            const float s0 = sp[0].run(pd, fbk, a, l0), s1 = sp[1].run(pd, fbk * 0.96f, a * 0.82f, l1);
+            wL = s0 + 0.2f * s1; wR = s1 - 0.2f * s0; wg = 1.75f;
+        }
+        else
+        {
+            const bool noct = mode == 0;
+            decayS.t = noct ? 0.55f + 0.38f * decayK : 0.28f + 0.60f * decayK; const float decay = decayS.tick();
+            float e1 = 0.f, e2 = 0.f;
+            if (noct)
+            {
+                float l1 = 0.19f * sr, l2 = 0.37f * sr; if (l1 > 32000.f) l1 = 32000.f; if (l2 > 32000.f) l2 = 32000.f;
+                e1 = echo.tap(l1); e2 = echo.tap(l2); echo.push(pd + 0.33f * e2);
+                x = pd + 0.45f * e1 + 0.32f * e2;
+            }
+            else x = pd;
+            x = bw.run(x);
+            x = apass(i0, x, 142.f * r, 0.75f);  x = apass(i1, x, 107.f * r, 0.75f);
+            x = apass(i2, x, 379.f * r, 0.625f); x = apass(i3, x, 277.f * r, 0.625f);
 
-        const float yL = dr1.tap(266.f * r) + dr1.tap(2974.f * r) - ar2.tap(1913.f * r) + dr2.tap(1996.f * r)
-                       - dl1.tap(1990.f * r) - al2.tap(187.f * r) - dl2.tap(1066.f * r);
-        const float yR = dl1.tap(353.f * r) + dl1.tap(3627.f * r) - al2.tap(1228.f * r) + dl2.tap(2673.f * r)
-                       - dr1.tap(2111.f * r) - ar2.tap(335.f * r) - dr2.tap(121.f * r);
-        const float dry = 1.f - 0.6f * mix, wg = mix * 0.9f;
-        L = L * dry + yL * wg; R = R * dry + yR * wg;
+            la += (noct ? 0.9f : 0.7f) / sr; if (la >= 1.f) la -= 1.f;
+            lb += (noct ? 1.1f : 0.9f) / sr; if (lb >= 1.f) lb -= 1.f;
+            const float exc = (noct ? 5.f + 32.f * mod : 1.f + 9.f * mod) * r;
+            float v = apass(m0, x + decay * rOut + kDen, 672.f * r + exc * sin2pi(la), 0.7f);
+            float d1 = dl1.tap(4453.f * r); dl1.push(v);
+            float a = apass(al2, dampL.run(d1) * decay, 1800.f * r, 0.5f);
+            const float newL = dl2.tap(3720.f * r); dl2.push(a);
+            v = apass(m1, x + decay * lOut + kDen, 908.f * r + exc * sin2pi(lb), 0.7f);
+            d1 = dr1.tap(4217.f * r); dr1.push(v);
+            a = apass(ar2, dampR.run(d1) * decay, 2656.f * r, 0.5f);
+            const float newR = dr2.tap(3163.f * r); dr2.push(a);
+            lOut = newL; rOut = newR;
+
+            wL = dr1.tap(266.f * r) + dr1.tap(2974.f * r) - ar2.tap(1913.f * r) + dr2.tap(1996.f * r)
+               - dl1.tap(1990.f * r) - al2.tap(187.f * r) - dl2.tap(1066.f * r);
+            wR = dl1.tap(353.f * r) + dl1.tap(3627.f * r) - al2.tap(1228.f * r) + dl2.tap(2673.f * r)
+               - dr1.tap(2111.f * r) - ar2.tap(335.f * r) - dr2.tap(121.f * r);
+            if (noct) { wL += 0.30f * e1; wR += 0.30f * e2; }
+            wg = noct ? 0.80f : 0.90f;
+        }
+        const float dry = 1.f - 0.6f * mix, g = mix * wg;
+        L = L * dry + wL * g; R = R * dry + wR * g;
     }
 };
 
@@ -880,25 +933,26 @@ enum Param
     P_AMP, P_CAB, P_INGAIN, P_HIZ, P_HIZAMT,
     // the knobs of the selected amp (what the screen and the Q-Links show); each amp keeps its own copy below
     P_DRIVE, P_BASS, P_MID, P_TREB, P_VOL, P_GTHR,
-    // each amp has its own Drive, Bass, Mid, Treble, Volume and Gate threshold (REV, NU, FRIED, CLEAN)
+    // each amp has its own Drive, Bass, Mid, Treble, Volume and Gate threshold (DIRTY, CLEAN)
     P_DRIVE0, P_BASS0, P_MID0, P_TREB0, P_VOL0, P_GTHR0,
     P_DRIVE1, P_BASS1, P_MID1, P_TREB1, P_VOL1, P_GTHR1,
-    P_DRIVE2, P_BASS2, P_MID2, P_TREB2, P_VOL2, P_GTHR2,
-    P_DRIVE3, P_BASS3, P_MID3, P_TREB3, P_VOL3, P_GTHR3,
+    P_CUT,                       // DIRTY only: Revv style CUT switch
     // Fluff Drive style pedal
     P_BOOST, P_FDRIVE, P_FTONE, P_FLEVEL, P_FMID, P_FMIDPOS, P_FLOWB, P_FVOLT, P_FGATE,
     P_COMPON, P_COMP,
     P_OCT, P_OMODE, P_OCT1, P_OCTUP, P_ODIR, P_ORDIST, P_ORTONE, P_ORLVL, P_ORGATE,
     P_DLY, P_DTIME, P_DFB, P_HALO, P_DMIX,
-    P_REV, P_RMIX, P_RDEPTH, P_RTONE,
+    P_REV, P_RMODE, P_RMIX, P_RDECAY, P_RTONE, P_RMOD, P_RHPF, P_RPRE,
     P_COUNT
 };
+const int kAmps = 2;
 const int kChanParams = 6;       // per amp: Drive, Bass, Mid, Treble, Volume, Gate threshold
 enum Kind { K_FLOAT, K_LOG, K_CHOICE, K_BOOL };
 
 struct ParamSpec { const char* name; const char* unit; int kind; float lo, hi, def; int n; const char* const* names; int dec; };
 
-const char* const kToneN[]  = { "REV", "NU", "FRIED", "CLEAN" };
+const char* const kToneN[]  = { "DIRTY", "CLEAN" };
+const char* const kRModeN[] = { "NOCTURNE", "PLATE", "SPRING" };
 const char* const kOModeN[] = { "POLY", "ORANGE" };
 const char* const kNoteN[]  = { "--", "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
 const char* const kMidPosN[] = { "PRE", "OFF", "POST" };
@@ -907,7 +961,7 @@ const char* const kVoltN[]  = { "9V", "18V" };
 const char* const kFGateN[] = { "OFF", "LOW", "HIGH" };
 
 const ParamSpec kSpec[P_COUNT] = {
-    { "Tone", "", K_CHOICE, 0, 3, 0, 4, kToneN, 0 },
+    { "Tone", "", K_CHOICE, 0, 1, 0, 2, kToneN, 0 },
     { "Rad", "", K_BOOL, 0, 1, 0, 0, 0, 0 },
     { "Rad Mix", "%", K_FLOAT, 0, 100, 50, 0, 0, 0 },
     { "Rad Rate", "Hz", K_FLOAT, 0.1f, 3.f, 0.65f, 0, 0, 2 },
@@ -928,30 +982,19 @@ const ParamSpec kSpec[P_COUNT] = {
     { "Treble", "%", K_FLOAT, 0, 100, 50, 0, 0, 0 },
     { "Volume", "dB", K_FLOAT, -24, 12, 0, 0, 0, 1 },
     { "Gate Thr", "dB", K_FLOAT, -80, -20, -52, 0, 0, 0 },
-    { "REV Drive", "%", K_FLOAT, 0, 100, 62, 0, 0, 0 },
-    { "REV Bass", "%", K_FLOAT, 0, 100, 50, 0, 0, 0 },
-    { "REV Mid", "%", K_FLOAT, 0, 100, 50, 0, 0, 0 },
-    { "REV Treble", "%", K_FLOAT, 0, 100, 50, 0, 0, 0 },
-    { "REV Volume", "dB", K_FLOAT, -24, 12, 0, 0, 0, 1 },
-    { "REV Gate", "dB", K_FLOAT, -80, -20, -52, 0, 0, 0 },
-    { "NU Drive", "%", K_FLOAT, 0, 100, 54, 0, 0, 0 },
-    { "NU Bass", "%", K_FLOAT, 0, 100, 50, 0, 0, 0 },
-    { "NU Mid", "%", K_FLOAT, 0, 100, 50, 0, 0, 0 },
-    { "NU Treble", "%", K_FLOAT, 0, 100, 50, 0, 0, 0 },
-    { "NU Volume", "dB", K_FLOAT, -24, 12, 0, 0, 0, 1 },
-    { "NU Gate", "dB", K_FLOAT, -80, -20, -54, 0, 0, 0 },
-    { "FRIED Drive", "%", K_FLOAT, 0, 100, 60, 0, 0, 0 },
-    { "FRIED Bass", "%", K_FLOAT, 0, 100, 50, 0, 0, 0 },
-    { "FRIED Mid", "%", K_FLOAT, 0, 100, 50, 0, 0, 0 },
-    { "FRIED Treble", "%", K_FLOAT, 0, 100, 50, 0, 0, 0 },
-    { "FRIED Volume", "dB", K_FLOAT, -24, 12, 0, 0, 0, 1 },
-    { "FRIED Gate", "dB", K_FLOAT, -80, -20, -52, 0, 0, 0 },
+    { "DIRTY Drive", "%", K_FLOAT, 0, 100, 54, 0, 0, 0 },
+    { "DIRTY Bass", "%", K_FLOAT, 0, 100, 50, 0, 0, 0 },
+    { "DIRTY Mid", "%", K_FLOAT, 0, 100, 50, 0, 0, 0 },
+    { "DIRTY Treble", "%", K_FLOAT, 0, 100, 50, 0, 0, 0 },
+    { "DIRTY Volume", "dB", K_FLOAT, -24, 12, 0, 0, 0, 1 },
+    { "DIRTY Gate", "dB", K_FLOAT, -80, -20, -54, 0, 0, 0 },
     { "CLEAN Drive", "%", K_FLOAT, 0, 100, 28, 0, 0, 0 },
     { "CLEAN Bass", "%", K_FLOAT, 0, 100, 50, 0, 0, 0 },
     { "CLEAN Mid", "%", K_FLOAT, 0, 100, 50, 0, 0, 0 },
     { "CLEAN Treble", "%", K_FLOAT, 0, 100, 50, 0, 0, 0 },
     { "CLEAN Volume", "dB", K_FLOAT, -24, 12, 0, 0, 0, 1 },
     { "CLEAN Gate", "dB", K_FLOAT, -80, -20, -64, 0, 0, 0 },
+    { "Cut", "", K_BOOL, 0, 1, 0, 0, 0, 0 },
     { "Fluff", "", K_BOOL, 0, 1, 0, 0, 0, 0 },
     { "Fluff Drive", "%", K_FLOAT, 0, 100, 25, 0, 0, 0 },
     { "Fluff Tone", "%", K_FLOAT, 0, 100, 55, 0, 0, 0 },
@@ -978,9 +1021,13 @@ const ParamSpec kSpec[P_COUNT] = {
     { "Halo", "%", K_FLOAT, 0, 100, 45, 0, 0, 0 },
     { "Dly Mix", "%", K_FLOAT, 0, 60, 22, 0, 0, 0 },
     { "Reverb", "", K_BOOL, 0, 1, 0, 0, 0, 0 },
+    { "Rev Mode", "", K_CHOICE, 0, 2, 1, 3, kRModeN, 0 },
     { "Rev Mix", "%", K_FLOAT, 0, 100, 30, 0, 0, 0 },
-    { "Rev Depth", "%", K_FLOAT, 0, 100, 55, 0, 0, 0 },
+    { "Rev Decay", "%", K_FLOAT, 0, 100, 55, 0, 0, 0 },
     { "Rev Tone", "%", K_FLOAT, 0, 100, 55, 0, 0, 0 },
+    { "Rev Mod", "%", K_FLOAT, 0, 100, 40, 0, 0, 0 },
+    { "Rev HPF", "Hz", K_LOG, 20, 800, 80, 0, 0, 0 },
+    { "Rev Pre-Delay", "ms", K_FLOAT, 0, 100, 12, 0, 0, 0 },
 };
 static_assert(sizeof(kSpec) / sizeof(kSpec[0]) == P_COUNT, "spec/enum mismatch");
 
@@ -1057,7 +1104,7 @@ struct Engine
         if (i == P_TONE) { const int old = curAmp(); pv[i] = v; if (curAmp() != old) { syncShared(); return true; } return false; }
         pv[i] = v;
         if (i >= P_DRIVE && i < P_DRIVE + kChanParams) pv[P_DRIVE0 + curAmp() * kChanParams + (i - P_DRIVE)] = v;
-        else if (i >= P_DRIVE0 && i < P_DRIVE0 + 4 * kChanParams)
+        else if (i >= P_DRIVE0 && i < P_DRIVE0 + kAmps * kChanParams)
         { const int c = (i - P_DRIVE0) / kChanParams; if (c == curAmp()) pv[P_DRIVE + (i - P_DRIVE0) % kChanParams] = v; }
         return false;
     }
@@ -1086,6 +1133,7 @@ struct Engine
             if ((float)tone != cTone) gate.setRelease(kVoice[tone].gateRel, sr);
             cTone = (float)tone; cBass = bassK; cMid = midK; cTreb = trebK; amp.setVoice(tone, bassK, midK, trebK);
         }
+        { const bool cut = tone == 0 && P(P_CUT) > 0.5f; if (cut != amp.cutOn) amp.setCut(cut); }
         fluff.set(pv[P_FDRIVE], pv[P_FTONE], P(P_FLEVEL), pv[P_FMID], (int)P(P_FMIDPOS), (int)P(P_FLOWB), (int)P(P_FVOLT), (int)P(P_FGATE));
         oct.orange.set(pv[P_ORDIST], pv[P_ORTONE], pv[P_ORLVL], pv[P_ORGATE]);
         // Hi-Z compensation: a line input loads the pickups (~10k), which rolls off the
@@ -1119,7 +1167,8 @@ struct Engine
         const bool radP = P(P_RAD) > 0.5f;
         const float radMix = radP ? pv[P_RADMIX] * 0.9f : 0.f;
         const float radRate = P(P_RADRATE), radDepth = pv[P_RADDEPTH];
-        const bool revOn = P(P_REV) > 0.5f; const float rMix = pv[P_RMIX], rDepth = pv[P_RDEPTH], rTone = pv[P_RTONE];
+        const bool revOn = P(P_REV) > 0.5f; const int rMode = (int)P(P_RMODE);
+        const float rMix = pv[P_RMIX], rDecay = pv[P_RDECAY], rTone = pv[P_RTONE], rMod = pv[P_RMOD], rHpf = P(P_RHPF), rPre = P(P_RPRE);
         const bool dlyOn = P(P_DLY) > 0.5f;
         const float dTime = P(P_DTIME), dFb = P(P_DFB) * 0.01f, dHalo = pv[P_HALO], dMix = P(P_DMIX) * 0.01f;
 
@@ -1145,7 +1194,7 @@ struct Engine
             float L, R;
             chorus.run(y, L, R, radRate, radDepth, sr, radMix);
             halo.run(L, R, dlyOn, dTime, dFb, dHalo, dMix, sr);
-            rev.run(L, R, revOn, rMix, rDepth, rTone);
+            rev.run(L, R, revOn, rMode, rMix, rDecay, rTone, rMod, rHpf, rPre);
             const float g = level.tick() * mute.tick();
             L = dcL.run(L) * g; R = dcR.run(R) * g;
             L = soft(L); R = soft(R);
@@ -1181,7 +1230,8 @@ struct Engine
 // ===========================================================================
 // Programs
 // ===========================================================================
-const char* const kProgName[5] = { "REV", "NU", "FRIED", "CLEAN", "OCTAVE LEAD" };
+const int kNumPrograms = 4;
+const char* const kProgName[kNumPrograms] = { "DIRTY", "DIRTY CUT", "CLEAN", "OCTAVE LEAD" };
 
 void loadProgram(Engine& e, int idx)
 {
@@ -1191,11 +1241,10 @@ void loadProgram(Engine& e, int idx)
     switch (idx)
     {
         case 0: S(P_TONE, 0); S(P_BOOST, 1); S(P_FDRIVE, 20); S(P_FLEVEL, 4); S(P_FMID, 45); break;
-        case 1: S(P_TONE, 1); break;
-        case 2: S(P_TONE, 2); S(P_COMPON, 1); S(P_COMP, 30); S(P_REV, 1); S(P_RMIX, 20); S(P_BOOST, 1); S(P_FDRIVE, 15); S(P_FLEVEL, 2); S(P_FTONE, 60);
+        case 1: S(P_TONE, 0); S(P_CUT, 1); S(P_COMPON, 1); S(P_COMP, 30); S(P_REV, 1); S(P_RMODE, 0); S(P_RMIX, 20); S(P_BOOST, 1); S(P_FDRIVE, 15); S(P_FLEVEL, 2); S(P_FTONE, 60);
                 S(P_RAD, 1); S(P_RADMIX, 35); S(P_DLY, 1); S(P_DMIX, 24); S(P_HALO, 60); break;
-        case 3: S(P_TONE, 3); S(P_COMPON, 1); S(P_COMP, 55); S(P_REV, 1); S(P_RMIX, 28); S(P_RAD, 1); S(P_RADMIX, 55); S(P_DLY, 1); S(P_DMIX, 18); break;
-        case 4: S(P_TONE, 2); S(P_OCT, 1); S(P_OMODE, 0); S(P_OCT1, 65); S(P_OCTUP, 25); S(P_BOOST, 1); break;
+        case 2: S(P_TONE, 1); S(P_COMPON, 1); S(P_COMP, 55); S(P_REV, 1); S(P_RMODE, 2); S(P_RMIX, 28); S(P_RAD, 1); S(P_RADMIX, 55); S(P_DLY, 1); S(P_DMIX, 18); break;
+        case 3: S(P_TONE, 0); S(P_CUT, 1); S(P_OCT, 1); S(P_OMODE, 0); S(P_OCT1, 65); S(P_OCTUP, 25); S(P_BOOST, 1); break;
     }
     e.syncShared();
     e.pv[P_NOTE] = keepNote; e.pv[P_CENTS] = keepC; e.pv[P_STROBE] = keepS;
@@ -1297,11 +1346,11 @@ iptr dispatch(AEffect* a, i32 op, i32 index, iptr value, void* ptr, float opt)
     {
         case effOpen: return 0;
         case effClose: ((Instance*)a->object)->used = false; return 0;
-        case effSetProgram: if (value >= 0 && value < 5) { loadProgram(e, (int)value); ((Instance*)a->object)->syncPending = true; } return 0;
+        case effSetProgram: if (value >= 0 && value < kNumPrograms) { loadProgram(e, (int)value); ((Instance*)a->object)->syncPending = true; } return 0;
         case effGetProgram: return e.program;
         case effSetProgramName: return 0;
         case effGetProgramName: cpy(s, kProgName[e.program], 24); return 0;
-        case effGetProgramNameIndexed: if (index >= 0 && index < 5) { cpy(s, kProgName[index], 24); return 1; } return 0;
+        case effGetProgramNameIndexed: if (index >= 0 && index < kNumPrograms) { cpy(s, kProgName[index], 24); return 1; } return 0;
         case effGetParamLabel: if (index >= 0 && index < P_COUNT) cpy(s, kSpec[index].unit, 8); return 0;
         case effGetParamDisplay: if (index >= 0 && index < P_COUNT) paramDisplay(e, index, s); return 0;
         case effGetParamName: if (index >= 0 && index < P_COUNT) cpy(s, kSpec[index].name, 16); return 0;
@@ -1322,7 +1371,7 @@ iptr dispatch(AEffect* a, i32 op, i32 index, iptr value, void* ptr, float opt)
         case effGetEffectName: cpy(s, "MetalGuy", 32); return 1;
         case effGetProductString: cpy(s, "MetalGuy", 32); return 1;
         case effGetVendorString: cpy(s, "Doctor Disco", 64); return 1;
-        case effGetVendorVersion: return 1300;
+        case effGetVendorVersion: return 1400;
         case effGetTailSize: return 0;
         case effGetVstVersion: return 2400;
         case effStartProcess: case effStopProcess: return 0;
@@ -1351,9 +1400,9 @@ MD_EXPORT AEffect* VSTPluginMain(HostCallback cb)
     AEffect& f = inst->fx;
     f.magic = kEffectMagic; f.dispatcher = dispatch; f.process = procAcc;
     f.setParameter = setParam; f.getParameter = getParam;
-    f.numPrograms = 5; f.numParams = P_COUNT; f.numInputs = 2; f.numOutputs = 2;
+    f.numPrograms = kNumPrograms; f.numParams = P_COUNT; f.numInputs = 2; f.numOutputs = 2;
     f.flags = effFlagsCanReplacing; f.initialDelay = e.gate.lookN;
-    f.object = inst; f.uniqueID = 0x44644d67; f.version = 1300;
+    f.object = inst; f.uniqueID = 0x44644d67; f.version = 1400;
     f.processReplacing = procRep; f.processDoubleReplacing = 0;
     return &f;
 }
