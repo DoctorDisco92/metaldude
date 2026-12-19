@@ -8,5 +8,5 @@
   "summary": "Guitar insert in the style of a Rockman X100: four amps (Rev, Nu, Fried, Clean) each with its own tone controls and gate, a modeled 4x12 cab, Hi-Z input boost, compressor, octaver with an Angry Orange style distortion mode, a Fluff Drive style pedal, chorus, delay, reverb and strobe tuner. Tried on an MPC Key 37.",
   "style": "multi-fx",
   "tags": ["amp-sim", "guitar", "chorus", "compressor", "gate", "tuner", "reverb", "delay"],
-  "screenshot": "https://raw.githubusercontent.com/DoctorDisco92/metalguy/6bf9cbe40e07eed2a15c8bedbb1a735f22fa7cba/docs/screenshot.png"
+  "screenshot": "https://raw.githubusercontent.com/DoctorDisco92/metalguy/aa1ad831c8c93b6d7d32c897021981c96b2635d2/docs/screenshot.png"
 }
