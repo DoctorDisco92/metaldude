@@ -254,8 +254,8 @@ def make_panel():
     seam = Image.new('RGBA', (W, 26), (0, 0, 0, 0)); seam.putalpha(to_img(sh, 'L'))
     img.paste(seam, (0, PLATE_Y), seam)
     img = img.convert('RGBA')
-    lg = logo(width=620)
-    img.alpha_composite(lg, ((W - lg.width) // 2, PLATE_Y - 6))
+    lg = logo(width=300)
+    img.alpha_composite(lg, ((W - lg.width) // 2, PLATE_Y - 62))
     for txt, cx in (('CLEAN', 195), ('DIRTY', 1085)):
         lab = small_label(txt, fs=30)
         img.alpha_composite(lab, (cx - lab.width // 2, 360))
@@ -285,6 +285,125 @@ def make_screen():
     return img
 
 
+# --------------------------------------------------------------------------- pedal pages
+import pedals as PD
+
+
+def pfont(size, serif=False):
+    f = '/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf' if serif else FONTS['label']
+    try:
+        return ImageFont.truetype(f, size)
+    except OSError:
+        return ImageFont.load_default()
+
+
+def ctext(d, cx, y, text, fnt, fill, spacing=1.5):
+    widths = [d.textlength(c, font=fnt) for c in text]
+    total = sum(widths) + spacing * (len(text) - 1)
+    x = cx - total / 2
+    for c, w in zip(text, widths):
+        d.text((x, y), c, font=fnt, fill=fill); x += w + spacing
+    return total
+
+
+def metal_edge(img, box, radius, width=5):
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle(box, radius=radius, outline=(120, 122, 130, 255), width=width)
+    d.rounded_rectangle((box[0] + width, box[1] + width, box[2] - width, box[3] - width), radius=radius - width, outline=(18, 18, 20, 255), width=2)
+
+
+def well(d, cx, cy):
+    d.ellipse((cx - 47, cy - 47, cx + 47, cy + 47), fill=(18, 18, 21, 255), outline=(88, 90, 98, 255), width=3)
+
+
+def value_plate(d, cx, y):
+    d.rounded_rectangle((cx - 44, y, cx + 44, y + 25), radius=8, fill=(12, 12, 15, 235), outline=(70, 72, 80, 255))
+
+
+def pedal_art(key):
+    sp = PD.PEDALS[key]; th = PD.THEMES[sp['theme']]; w, h = sp['w'], PD.PH
+    SS = 2
+    img = Image.new('RGBA', (w * SS, h * SS), (0, 0, 0, 0)); d = ImageDraw.Draw(img)
+    # body: black with a brushed gradient
+    body = Image.new('RGBA', (w * SS, h * SS), (0, 0, 0, 0))
+    g = np.linspace(30, 12, h * SS)[:, None] * np.ones((1, w * SS))
+    bimg = to_img(np.stack([g, g, g * 1.05], -1)).convert('RGBA')
+    mk = Image.new('L', (w * SS, h * SS), 0); ImageDraw.Draw(mk).rounded_rectangle((0, 0, w * SS - 1, h * SS - 1), radius=34 * SS, fill=255)
+    img.paste(bimg, (0, 0), mk)
+    metal_edge(img, (0, 0, w * SS - 1, h * SS - 1), 34 * SS, 5 * SS)
+    d = ImageDraw.Draw(img)
+    top, bot = 16 * SS, (PD.FOOT_TOP - 8) * SS
+    if th['panel']:
+        pc = th['panel']
+        pg = np.linspace(1.08, 0.86, bot - top)[:, None, None] * np.array(pc, np.float32)[None, None, :] * np.ones((1, w * SS - 32 * SS, 3))
+        pimg = to_img(pg).convert('RGBA')
+        pm = Image.new('L', pimg.size, 0); ImageDraw.Draw(pm).rounded_rectangle((0, 0, pimg.width - 1, pimg.height - 1), radius=22 * SS, fill=255)
+        img.paste(pimg, (16 * SS, top), pm)
+        d.rounded_rectangle((16 * SS, top, w * SS - 16 * SS, bot), radius=22 * SS, outline=(10, 10, 12, 255), width=3 * SS)
+    else:
+        d.rounded_rectangle((16 * SS, top, w * SS - 16 * SS, bot), radius=22 * SS, outline=(40, 42, 50, 255), width=2 * SS)
+    # title
+    if th.get('serif'):
+        f = pfont(46 * SS, True); tw = ctext(d, w * SS / 2, 22 * SS, sp['title'], f, th['title'], 6 * SS)
+        d.line((w * SS / 2 - tw / 2, 74 * SS, w * SS / 2 + tw / 2, 74 * SS), fill=th['title'], width=3 * SS)
+    else:
+        d.rounded_rectangle((34 * SS, 26 * SS, w * SS - 34 * SS, 70 * SS), radius=10 * SS, fill=th['banner'], outline=(10, 10, 12, 255), width=2 * SS)
+        ctext(d, w * SS / 2, 31 * SS, sp['title'], pfont(31 * SS), th['title'], 5 * SS)
+    lab = th['label']; sm = pfont(15 * SS)
+    for k in sp['knobs']:
+        cx, ky = k['cx'] * SS, k['ky'] * SS
+        ctext(d, cx, ky - 28 * SS, k['label'], sm, lab, 1.2 * SS)
+        d.ellipse((cx - 47 * SS, ky + (40 - 47) * SS, cx + 47 * SS, ky + (40 + 47) * SS), fill=(18, 18, 21, 255), outline=(88, 90, 98, 255), width=3 * SS)
+        d.rounded_rectangle((cx - 44 * SS, ky + 86 * SS, cx + 44 * SS, ky + 111 * SS), radius=8 * SS, fill=(12, 12, 15, 235), outline=(70, 72, 80, 255), width=SS)
+    for s_ in sp['switches']:
+        n = len(s_['opts']); sw = (PD.SW3 if n == 3 else PD.SW2) * n + 2 * (n - 1)
+        if s_['label']: ctext(d, (s_['x'] + sw / 2) * SS, (s_['y'] - 25) * SS, s_['label'], sm, lab, 1.2 * SS)
+        d.rounded_rectangle(((s_['x'] - 5) * SS, (s_['y'] - 5) * SS, (s_['x'] + sw + 5) * SS, (s_['y'] + PD.SWH + 5) * SS), radius=9 * SS, fill=(14, 14, 17, 255), outline=(70, 72, 80, 255), width=SS)
+    if 'rule' in sp:
+        ry, txt = sp['rule']
+        d.line((30 * SS, ry * SS + 9 * SS, w * SS - 30 * SS, ry * SS + 9 * SS), fill=lab, width=2 * SS)
+        f = pfont(13 * SS); tw = d.textlength(txt, font=f) + 24 * SS
+        d.rectangle((w * SS / 2 - tw / 2, ry * SS, w * SS / 2 + tw / 2, ry * SS + 18 * SS), fill=th['panel'] or (14, 14, 17))
+        ctext(d, w * SS / 2, ry * SS + SS, txt, f, lab, 2 * SS)
+    ctext(d, w * SS / 2, (h - 19) * SS, "ON / OFF", pfont(14 * SS), (200, 202, 210), 2.5 * SS)
+    return img.resize((w, h), Image.LANCZOS)
+
+
+def pedal_foot(on):
+    """LED above a chrome footswitch (button image, 120 x 150)."""
+    W_, H_ = PD.FOOT_W, PD.FOOT_H
+    out = Image.new('RGBA', (W_, H_), (0, 0, 0, 0))
+    d = ImageDraw.Draw(out)
+    cx = W_ // 2
+    if on:
+        gl = Image.new('RGBA', (W_, H_), (0, 0, 0, 0)); ImageDraw.Draw(gl).ellipse((cx - 18, 2, cx + 18, 38), fill=(255, 40, 50, 170))
+        out = Image.alpha_composite(out, gl.filter(ImageFilter.GaussianBlur(6))); d = ImageDraw.Draw(out)
+        d.ellipse((cx - 9, 11, cx + 9, 29), fill=(255, 70, 80, 255), outline=(60, 0, 0, 255)); d.ellipse((cx - 4, 14, cx, 18), fill=(255, 220, 220, 255))
+    else:
+        d.ellipse((cx - 9, 11, cx + 9, 29), fill=(60, 16, 20, 255), outline=(8, 8, 8, 255))
+    fs = footswitch(on, 92)
+    out.alpha_composite(fs, ((W_ - 92) // 2, 36))
+    return out
+
+
+def amp_strip():
+    st = PD.STRIP; w, h = st['w'], st['h']; SS = 2
+    img = Image.new('RGBA', (w * SS, h * SS), (0, 0, 0, 0)); d = ImageDraw.Draw(img)
+    g = np.linspace(28, 10, h * SS)[:, None] * np.ones((1, w * SS))
+    bimg = to_img(np.stack([g, g, g * 1.05], -1)).convert('RGBA')
+    mk = Image.new('L', (w * SS, h * SS), 0); ImageDraw.Draw(mk).rounded_rectangle((0, 0, w * SS - 1, h * SS - 1), radius=22 * SS, fill=255)
+    img.paste(bimg, (0, 0), mk)
+    metal_edge(img, (0, 0, w * SS - 1, h * SS - 1), 22 * SS, 4 * SS)
+    d = ImageDraw.Draw(img)
+    x0 = (w - 8 * PD.SK_CELL) / 2
+    for i, (lab, _) in enumerate(PD.STRIP_KNOBS):
+        cx = (x0 + (i + .5) * PD.SK_CELL) * SS
+        ctext(d, cx, 54 * SS, lab, pfont(13 * SS), (205, 210, 222), 1 * SS)
+        d.ellipse((cx - 34 * SS, 76 * SS, cx + 34 * SS, 144 * SS), fill=(8, 8, 10, 255), outline=(88, 90, 98, 255), width=2 * SS)
+        d.rounded_rectangle((cx - 37 * SS, 150 * SS, cx + 37 * SS, 172 * SS), radius=7 * SS, fill=(12, 12, 15, 235), outline=(70, 72, 80, 255), width=SS)
+    return img.resize((w, h), Image.LANCZOS)
+
+
 LABELS = {
     # AMP page, tone group (300x64)
     'tone_dirty': 'DIRTY', 'tone_clean': 'CLEAN',
@@ -308,24 +427,28 @@ def build(outdir):
     for key, txt in LABELS.items():
         for on in (False, True):
             save(stamped(txt, (300, 64), fs=44, spacing=8, on=on), outdir, f'{key}_{"on" if on else "off"}.png')
-    for key, txt in (('top_rad', 'RAD'), ('top_oct', 'OCT'), ('top_dly', 'DLY'), ('top_verb', 'VERB')):
+    for key, txt, fs in (('top_chorus', 'CHORUS', 30), ('top_time', 'TIME', 40), ('top_space', 'SPACE', 40)):
         for on in (False, True):
-            save(stamped(txt, (200, 64), fs=40, spacing=6, on=on), outdir, f'{key}_{"on" if on else "off"}.png')
-    for key, txt in (('amp', 'AMP'), ('cab', 'CAB'), ('hiz', 'HI-Z'), ('gate', 'GATE'), ('boost', 'FLUFF'), ('cut', 'CUT'), ('comp', 'COMP'),
-                     ('oct', 'OCTAVER'), ('rad', 'RAD'), ('dly', 'DELAY'), ('rev', 'REVERB')):
+            save(stamped(txt, (200, 64), fs=fs, spacing=5, on=on), outdir, f'{key}_{"on" if on else "off"}.png')
+    for on in (False, True):
+        save(stamped('CUT', (220, 64), fs=40, spacing=6, on=on), outdir, f'tog_cut_{"on" if on else "off"}.png')
+    # small stamped switch segments for the pedal faces (3-way 64 px, 2-way 96 px, 46 px high)
+    for key, txt, w, fs, sp in (('pre', 'PRE', 64, 20, 2), ('off', 'OFF', 64, 20, 2), ('post', 'POST', 64, 17, 1),
+                                ('classic', 'CLASSIC', 96, 16, 1), ('lowb', 'LOW BOOST', 96, 12, 0),
+                                ('v9', '9V', 96, 26, 3), ('v18', '18V', 96, 26, 3),
+                                ('gof', 'OFF', 64, 20, 2), ('glow', 'LOW', 64, 20, 2), ('ghigh', 'HIGH', 64, 17, 1),
+                                ('rnoct', 'NOCT', 64, 14, 1), ('rplate', 'PLATE', 64, 13, 0), ('rspring', 'SPRING', 64, 11, 0),
+                                ('poly', 'POLY', 96, 20, 2), ('orange', 'RAGE', 96, 20, 2)):
         for on in (False, True):
-            save(stamped(txt, (220, 64), fs=26 if len(txt) > 6 else (30 if len(txt) > 5 else (34 if len(txt) == 5 else 40)), spacing=3 if len(txt) > 6 else 6, on=on), outdir, f'tog_{key}_{"on" if on else "off"}.png')
-    for key, txt in (('poly', 'POLY'), ('orange', 'ORANGE')):
+            save(stamped(txt, (w, PD.SWH), fs=fs, spacing=sp, on=on, led=False), outdir, f'ps_{key}_{"on" if on else "off"}.png')
+    for key, txt, _ in PD.STRIP_TOGGLES:
         for on in (False, True):
-            save(stamped(txt, (118, 64), fs=21, spacing=1, on=on, led=False), outdir, f'mode_{key}_{"on" if on else "off"}.png')
-    # Fluff Drive switches: 3-way segments are 78 px wide, 2-way segments 118 px
-    for key, txt, w, fs, sp in (('pre', 'PRE', 78, 28, 3), ('off', 'OFF', 78, 28, 3), ('post', 'POST', 78, 24, 2),
-                                ('classic', 'CLASSIC', 118, 22, 2), ('lowb', 'LOW BOOST', 118, 16, 0),
-                                ('v9', '9V', 118, 34, 4), ('v18', '18V', 118, 34, 4),
-                                ('gof', 'OFF', 78, 28, 3), ('glow', 'LOW', 78, 28, 3), ('ghigh', 'HIGH', 78, 24, 2),
-                                ('rnoct', 'NOCT', 78, 20, 1), ('rplate', 'PLATE', 78, 19, 0), ('rspring', 'SPRING', 78, 16, 0)):
-        for on in (False, True):
-            save(stamped(txt, (w, 64), fs=fs, spacing=sp, on=on, led=False), outdir, f'sw_{key}_{"on" if on else "off"}.png')
+            save(stamped(txt, (150, 36), fs=20, spacing=3, on=on), outdir, f'pt_{key}_{"on" if on else "off"}.png')
+    for on in (False, True):
+        save(pedal_foot(on), outdir, f'pfoot_{"on" if on else "off"}.png')
+    for key in PD.PEDALS:
+        save(pedal_art(key), outdir, f'pedal_{key}.png')
+    save(amp_strip(), outdir, 'ampstrip.png')
     for key in ('clean', 'dirty'):
         for on in (False, True):
             save(footswitch(on), outdir, f'foot_{key}_{"on" if on else "off"}.png')

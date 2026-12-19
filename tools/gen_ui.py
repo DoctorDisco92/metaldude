@@ -4,6 +4,7 @@ Usage: gen_ui.py <output dir>     (images come from gen_skin.py)"""
 import copy, json, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from params import P
+import pedals as PD
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 COLX = [23, 343, 663, 983]
@@ -107,29 +108,70 @@ def switch(name, col, row, param, opts):
     return [button(f"{name} {o}", f"sw_{o}", (x + 9 + i * (w + gap), y + 38, w, 64), param, i, len(opts)) for i, o in enumerate(opts)]
 
 
-def compact_def(defs):
-    """knobWithFocus, re-laid-out to fit a 256 px column."""
+def _knob_def(defs, key, cw, ch, knob, value, vsize):
+    """knobWithFocus with the parameter name label replaced by a small value read-out under the knob (names are baked into the art)."""
     lst = defs['localComponentDefinitions']
     d = copy.deepcopy(next(e for e in lst if e['key'] == 'knobWithFocus'))
-    d['key'] = 'knobCompact'
+    d['key'] = key
     for c in d['value']['componentsData']:
         n = c['componentData']['name']
-        c['bounds']['bounds'] = {'focus': f'0 0 {CW} 107', 'knob': '8 14 80 80', 'name': '93 30 161 40'}[n]
+        c['bounds']['bounds'] = {'focus': f'0 0 {cw} {ch}', 'knob': knob, 'name': value}[n]
         if n == 'name':
-            c['componentData']['data']['textStyle']['font']['height'] = 21.0
+            c['componentData']['data']['type'] = 'Value'
+            c['componentData']['data']['textStyle']['font']['height'] = vsize
+            c['componentData']['data']['textStyle']['justification'] = 'horizontallyCentred verticallyCentred'
+            c['componentData']['data']['textStyle']['case'] = 'Original'
     lst.append(d)
+
+
+def compact_def(defs):
+    _knob_def(defs, 'knobPedal', PD.CELL_W, 112, '15 0 80 80', '0 84 110 26', 17.0)
+    _knob_def(defs, 'knobAmp', PD.SK_CELL, 98, '14 0 56 56', '0 68 85 22', 15.0)
     return defs
 
 
+def pedal_page(keys):
+    comps = [image('bg', 'dark.png', (0, 0, 1280, 628))]
+    banks = []
+    for key in keys:
+        sp = PD.PEDALS[key]; x0, y0 = sp['x'], PD.PY
+        comps.append(image(f'pedal {key}', f'pedal_{key}.png', (x0, y0, sp['w'], PD.PH)))
+        for k in sp['knobs']:
+            comps.append(comp(f"{key} {k['label'].lower()}", 'knobPedal', {"version": 1, "handleName": "Data"},
+                              (x0 + k['cx'] - PD.CELL_W // 2, y0 + k['ky'], PD.CELL_W, 112), remap=P[k['key']], hw=True))
+        for s_ in sp['switches']:
+            n = len(s_['opts']); w = PD.SW3 if n == 3 else PD.SW2
+            for i, o in enumerate(s_['opts']):
+                comps.append(button(f"{key} {s_['label'].lower()} {o}", f'ps_{o}', (x0 + s_['x'] + i * (w + 2), y0 + s_['y'], w, PD.SWH), P[s_['key']], i, n))
+        comps.append(button(f"{key} on-off", 'pfoot', (x0 + sp['w'] // 2 - PD.FOOT_W // 2, y0 + PD.FOOT_TOP, PD.FOOT_W, PD.FOOT_H), P[sp['foot']]))
+    return comps
+
+
+def pedal_banks(keys):
+    """One Q-Link outline per row of knobs (the first row of the octaver's two, both rows of Space, ...)."""
+    out = []
+    for key in keys:
+        sp = PD.PEDALS[key]; rows = {}
+        for k in sp['knobs']: rows.setdefault(k['ky'], []).append(k)
+        if key in ('time', 'chorus'):
+            ks = sp['knobs']
+            rows = {0: ks}
+        for ky, ks in sorted(rows.items()):
+            xs = [k['cx'] for k in ks]
+            kys = [k['ky'] for k in ks]
+            x1, x2 = sp['x'] + min(xs) - PD.CELL_W // 2, sp['x'] + max(xs) + PD.CELL_W // 2
+            y1, y2 = PD.PY + min(kys) - 30, PD.PY + max(kys) + 114
+            out.append(f"{x1} {y1} {x2 - x1} {y2 - y1}")
+    return out
+
+
 def build():
-    bg = lambda: image('bg', 'dark.png', (0, 0, 1280, 628))
     # ---- AMP (the pedal face, with the animated character in the middle)
     amp = [image('panel', 'panel.png', (0, 0, 1280, 628))]
     for i, n in enumerate(('dirty', 'clean')):
         amp.append(button(f"tone {n}", f"tone_{n}", (48, 22 + 78 * i, 300, 64), P['TONE'], i, 2))
     amp.append(button('cut', 'tog_cut', (88, 22 + 78 * 2, 220, 64), P['CUT']))
-    amp.append(button('fluff', 'tog_boost', (88, 22 + 78 * 3, 220, 64), P['BOOST']))
-    for i, (n, pa) in enumerate((('rad', 'RAD'), ('oct', 'OCT'), ('dly', 'DLY'), ('verb', 'REV'))):
+    for i, (n, pa) in enumerate((('chorus', 'RAD'), ('time', 'DLY'), ('space', 'REV'))):
         amp.append(button(f"top {n}", f"top_{n}", (1042, 22 + 78 * i, 200, 64), P[pa]))
     amp.append(button('foot clean', 'foot_clean', (110, 412, 170, 170), P['TONE'], 1, 2))
     amp.append(button('foot dirty', 'foot_dirty', (1000, 412, 170, 170), P['TONE'], 0, 2))
@@ -143,48 +185,22 @@ def build():
         for k in range(count):
             amp.append(button(f"frame {amp_name[0]}{k}", '', (fx, fy, fw, fh), P['FRAME'], first + k, 15,
                               on=f"fig_{amp_name}_{k}.png", off='anim_blank.png', hw=False))
+    # amp control strip on the plate under the logo
+    st = PD.STRIP
+    amp.append(image('amp strip', 'ampstrip.png', (st['x'], st['y'], st['w'], st['h'])))
+    for i, (n, _, pa) in enumerate(PD.STRIP_TOGGLES):
+        amp.append(button(f"strip {n}", f"pt_{n}", (st['x'] + 22 + i * 166, st['y'] + 8, 150, 36), P[pa]))
+    x0 = st['x'] + (st['w'] - 8 * PD.SK_CELL) / 2
+    for i, (lab, key) in enumerate(PD.STRIP_KNOBS):
+        amp.append(comp(f"amp {lab.lower()}", 'knobAmp', {"version": 1, "handleName": "Data"},
+                        (int(x0 + i * PD.SK_CELL), st['y'] + 82, PD.SK_CELL, 98), remap=P[key], hw=True))
 
-    # ---- TONE + FX.  Rows 0 and 1 edit the selected amp: the plugin keeps a separate set of values per amp and shows them here.
-    tone = [bg(), header('hdr', 'TONE + FX  /  AMP KNOBS ARE FOR THE SELECTED AMP - RAD - DELAY - REVERB')]
-    tone.append(ctoggle('amp', 'amp', P['AMP'], 0, 0))
-    tone.append(ctoggle('cab', 'cab', P['CAB'], 0, 1))
-    for lab, key, col, row in (('drive', 'DRIVE', 1, 0), ('bass', 'BASS', 2, 0), ('mid', 'MID', 3, 0), ('treble', 'TREB', 4, 0),
-                               ('volume', 'VOL', 1, 1), ('gate thr', 'GTHR', 2, 1)):
-        tone.append(cknob(lab, P[key], col, row))
-    rows = [
-        None,
-        [None, None, None, ('k', 'INGAIN'), ('k', 'HIZAMT')],
-        [('t', 'rad', 'RAD'), ('k', 'RADMIX'), ('k', 'RADRATE'), ('k', 'RADDEPTH'), ('t', 'gate', 'GATE')],
-        [('t', 'dly', 'DLY'), ('k', 'DTIME'), ('k', 'DFB'), ('k', 'HALO'), ('k', 'DMIX')],
-        [('t', 'rev', 'REV'), ('k', 'RMIX'), ('k', 'RDECAY'), ('k', 'RTONE'), ('k', 'RMOD')],
-    ]
-    for r, row in enumerate(rows):
-        for c, it in enumerate(row or []):
-            if it is None: continue
-            tone.append(ctoggle(it[1], it[1], P[it[2]], c, r) if it[0] == 't' else cknob(it[1].lower(), P[it[1]], c, r))
-
-    # ---- PEDALS
-    ped = [bg(), header('hdr', 'PEDALS  /  FLUFF DRIVE - OCTAVER - COMPRESSOR - REVERB MODE, HPF, PRE-DELAY - HI-Z - ANGRY ORANGE', 1200),
-           ctoggle('fluff', 'boost', P['BOOST'], 0, 0), cknob('fluff drive', P['FDRIVE'], 1, 0), cknob('fluff tone', P['FTONE'], 2, 0),
-           cknob('fluff level', P['FLEVEL'], 3, 0), cknob('mid enhance', P['FMID'], 4, 0),
-           caption('cap mid', 'Mid Enhance', 0, 1), caption('cap low', 'Low Boost', 1, 1), caption('cap volt', 'Voltage', 2, 1), caption('cap gate', 'Gate', 3, 1)]
-    ped += switch('mid', 0, 1, P['FMIDPOS'], ('pre', 'off', 'post'))
-    ped += switch('low', 1, 1, P['FLOWB'], ('classic', 'lowb'))
-    ped += switch('volt', 2, 1, P['FVOLT'], ('v9', 'v18'))
-    ped += switch('fgate', 3, 1, P['FGATE'], ('gof', 'glow', 'ghigh'))
-    ped += switch('rmode', 2, 3, P['RMODE'], ('rnoct', 'rplate', 'rspring'))
-    ped += [ctoggle('oct', 'oct', P['OCT'], 0, 2)]
-    x, y = cell(1, 2)
-    ped += [button('mode poly', 'mode_poly', (x + 8, y + 22, 118, 64), P['OMODE'], 0, 2), button('mode orange', 'mode_orange', (x + 130, y + 22, 118, 64), P['OMODE'], 1, 2),
-            cknob('dry', P['ODIR'], 2, 2), cknob('down', P['OCT1'], 3, 2), cknob('up', P['OCTUP'], 4, 2),
-            ctoggle('comp', 'comp', P['COMPON'], 0, 3), cknob('comp amt', P['COMP'], 1, 3),
-            caption('cap rmode', 'Reverb Mode', 2, 3), cknob('rev hpf', P['RHPF'], 3, 3), cknob('rev pre', P['RPRE'], 4, 3),
-            ctoggle('hiz', 'hiz', P['HIZ'], 0, 4),
-            cknob('orange dist', P['ORDIST'], 1, 4), cknob('orange tone', P['ORTONE'], 2, 4), cknob('orange level', P['ORLVL'], 3, 4), cknob('orange gate', P['ORGATE'], 4, 4)]
+    pre = pedal_page(PD.PAGES['PRE'])
+    tse = pedal_page(PD.PAGES['TIME + SPACE'])
 
     defs = compact_def(json.load(open(os.path.join(HERE, 'ui_defs.json'))))
     repl = []   # every read-out (note, cents, ...) is plain parameter text from the plugin
-    tabs = [tab('AMP', 0, amp), tab('TONE + FX', 1, tone, TONE_BANKS), tab('PEDALS', 2, ped, PEDAL_BANKS)]
+    tabs = [tab('AMP', 0, amp), tab('PRE', 1, pre, pedal_banks(PD.PAGES['PRE'])), tab('TIME + SPACE', 2, tse, pedal_banks(PD.PAGES['TIME + SPACE']))]
     return {"pageData": {"version": 1, "componentDefinitions": defs, "replacementStrings": repl,
                          "info": {"version": 1, "type": "CompleteDescription"}, "tabs": tabs}}
 
@@ -200,9 +216,8 @@ def qlinks():
             for i, n in enumerate(names): r["Q-Links"][f"Q-Link {b * 4 + i + 1}"] = P[n]
         return r
     screen = [row(1, []),
-              bank_row(2, [['DRIVE', 'BASS', 'MID', 'TREB'], ['VOL', 'GTHR', 'INGAIN', 'HIZAMT'], ['DTIME', 'DFB', 'HALO', 'DMIX'],
-                           ['RMIX', 'RDECAY', 'RTONE', 'RMOD']]),
-              bank_row(3, [['FDRIVE', 'FTONE', 'FLEVEL', 'FMID'], ['ODIR', 'OCT1', 'OCTUP'], ['COMP'], ['ORDIST', 'ORTONE', 'ORLVL', 'ORGATE']])]
+              bank_row(2, [['COMP'], ['FDRIVE', 'FTONE', 'FLEVEL', 'FMID'], ['ODIR', 'OCT1', 'OCTUP'], ['ORDIST', 'ORTONE', 'ORLVL', 'ORGATE']]),
+              bank_row(3, [['RADRATE', 'RADDEPTH', 'RADMIX'], ['DTIME', 'DMIX', 'DFB', 'HALO'], ['RTONE', 'RMIX', 'RDECAY'], ['RMOD', 'RPRE', 'RHPF']])]
     prog = ['DRIVE', 'BASS', 'TREB', 'VOL', 'RADMIX', 'RADRATE', 'DTIME', 'DMIX',
             'RMIX', 'RDECAY', 'FLEVEL', 'OCT1', 'OCTUP', 'ODIR', 'COMP', 'INGAIN']
     return {"version": 4, "info": {"version": 1, "type": "CompleteDescription"},

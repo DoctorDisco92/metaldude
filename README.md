@@ -5,9 +5,9 @@ Freestanding build: no libc, no external dependencies.
 
 ## Signal chain
 
-`Hi-Z > Gate > Compressor > Octaver > Fluff Drive > Amp > Cab > RAD chorus > Halo delay > Nocturne style reverb`
+`Hi-Z > Gate > Compressor > Octaver > Boost (Fluff Drive style) > Amp > Cab > Chorus > Time (Halo style delay) > Space (Nocturne style reverb)`
 
-The screen uses three tabs (**AMP**, **TONE + FX**, **PEDALS**); a fourth tab does not open on a Key 37.
+The screen uses three tabs (**AMP**: the character, CLEAN / DIRTY, CUT, chorus / Time / Space switches and the amp knobs; **PRE**: Comp, Boost and Octaver pedal faces; **TIME + SPACE**: Chorus, Time and Space pedal faces; each pedal's footswitch turns it on and off); a fourth tab does not open on a Key 37.
 
 | Section | What it is |
 |---|---|
@@ -15,11 +15,11 @@ The screen uses three tabs (**AMP**, **TONE + FX**, **PEDALS**); a fourth tab do
 | Hi-Z | Adds instrument-level gain and restores the top end a pickup loses into a line input. |
 | Gate | Look-ahead noise gate with threshold and release. |
 | Compressor | One knob (threshold, ratio and make-up move together). |
-| Octaver | **Dry**, **Octave Down**, **Octave Up**. Modes POLY and ORANGE (Keeley Angry Orange style: DS-1 into Big Muff style fuzz; Dist, Tone, Level and its own Gate). |
-| Fluff Drive | Warm Audio Fluff Drive style modded screamer: Drive, Tone, Level, Mid Enhance with a Pre / Off / Post switch, Low Boost switch (Classic / Low Boost), 9V / 18V switch and a Gate switch (Off / Low / High). |
+| Octaver | **Dry**, **Octave Down**, **Octave Up**. Modes POLY and RAGE (Keeley Angry Orange style: DS-1 into Big Muff style fuzz; Dist, Tone, Level and its own Gate). |
+| Boost | Warm Audio Fluff Drive style modded screamer: Drive, Tone, Level, Mid Enhance with a Pre / Off / Post switch, Low Boost switch (Classic / Low Boost), 9V / 18V switch and a Gate switch (Off / Low / High). |
 | RAD | Rockman style stereo chorus. |
-| Delay | Keeley Halo style dual-voice delay. |
-| Reverb | Keeley Nocturne style with three algorithms: **NOCTURNE** (long, modulated, with distinct echoes), **PLATE** and **SPRING**. Mix, Decay, Tone and Mod, plus the pedal's alternate functions as knobs: input high-pass (HPF) and Pre-Delay. |
+| Time | Keeley Halo style dual-voice delay. |
+| Space | Keeley Nocturne style with three algorithms: **NOCTURNE** (long, modulated, with distinct echoes), **PLATE** and **SPRING**. Mix, Decay, Tone and Mod, plus the pedal's alternate functions as knobs: input high-pass (HPF) and Pre-Delay. |
 | Screen | The AMP page has an animated character in the middle: a long-haired listener with headphones bobbing slowly when CLEAN is selected, and a headbanger throwing the horns, no headphones, when DIRTY is selected. The two front footswitches select CLEAN and DIRTY. |
 
 ## Install
@@ -34,7 +34,7 @@ Needs clang + lld. `./build.sh` builds ARM32 and ARM64 `.so` files and a native 
 
 ## Honest status
 
-- Run on an MPC Key 37 (1.3.0 tested; 1.5.0 is a test build). No other models have been tried. The DSP also has automated checks (see `tests/run_tests.py`) in a native test host.
+- Run on an MPC Key 37 (1.5.0 tested; 1.6.0 is a test build). No other models have been tried. The DSP also has automated checks (see `tests/run_tests.py`) in a native test host.
 - The plugin folder layout, `plugin.json`, and skin/Q-Link JSON are modeled on an earlier working plugin, not verified against an official spec, and no `version.xml` is included. The open-mpc catalog tooling generates its own packaging and may need adjustments.
 - The animation is driven by the plugin telling the MPC to redraw (about 6 to 8 times a second). If the MPC does not redraw on those notifications, the character stays on a still pose that still follows the selected amp.
 - The octaver uses time-domain pitch shifting: good on chords, slightly artifacty on the lowest notes.

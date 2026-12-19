@@ -5,7 +5,7 @@ import json, os, shutil, subprocess, sys, zipfile, tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'tools'))
 from params import P
-VER = '1.5.0'
+VER = '1.6.0'
 NAME = 'Doctor Disco - VST - MetalGuy'
 
 
@@ -20,8 +20,8 @@ def main():
     os.rename(os.path.join(skin, 'Q-Links.json'), os.path.join(top, 'Q-Links.json'))
     meta = {"name": "MetalGuy", "manufacturer": "Doctor Disco", "version": VER, "format": "vst2", "kind": "effect",
             "uid": "DdMg", "numInputs": 2, "numOutputs": 2, "category": "Effect", "shortName": "MetalGuy",
-            "knobs": [{"parameter": P['FDRIVE'], "label": "Fluff Drive"}, {"parameter": P['FLEVEL'], "label": "Fluff Level"}, {"parameter": P['COMP'], "label": "Comp"}],
-            "shiftKnobs": [{"parameter": P['DTIME'], "label": "Dly Time"}, {"parameter": P['RMIX'], "label": "Rev Mix"}, {"parameter": P['TONE'], "label": "Tone"}],
+            "knobs": [{"parameter": P['FDRIVE'], "label": "Boost Drive"}, {"parameter": P['FLEVEL'], "label": "Boost Level"}, {"parameter": P['COMP'], "label": "Comp"}],
+            "shiftKnobs": [{"parameter": P['DTIME'], "label": "Time Delay"}, {"parameter": P['RMIX'], "label": "Space Level"}, {"parameter": P['TONE'], "label": "Tone"}],
             "file32": "VST/metalguy-arm32.so", "file64": "VST/metalguy-arm64.so",
             "description": "MetalGuy: Rockman X100 style insert processor. Chain: Hi-Z > gate > compressor > octaver (poly, or Angry Orange style distortion) > Fluff Drive style pedal > amp (DIRTY with CUT switch, or CLEAN) > cab > RAD chorus > Halo delay > Nocturne style reverb (nocturne, plate, spring), with an animated character on the AMP page.",
             "author": "Doctor Disco", "url": "https://github.com/DoctorDisco92/metalguy", "license": "MIT"}
